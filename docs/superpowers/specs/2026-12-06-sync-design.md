@@ -5,7 +5,7 @@ Followed by: `2026-12-06-mobile-design.md` (the phone app, which needs this sync
 
 ## 1. Intent
 
-The owner (ADHD; Flow is their daily planner) wants Flow on their phone next to the desktop, with the
+The owner (Flow is their daily planner) wants Flow on their phone next to the desktop, with the
 same data on every device. Writing something down offline on the phone and editing the same task on
 the computer must both survive. Sync comes first so it can be built and tried between two
 computers before the phone app exists.
