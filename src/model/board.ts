@@ -5,7 +5,7 @@ export type ColumnId = 'inbox' | 'todo' | 'tomorrow' | 'today' | 'done'
 export interface Card {
   key: string; kind: 'task' | 'inbox'; title: string; firstStep?: string; steps?: Step[]
   projectSlug?: string; projectTitle?: string; color?: string; created: ISODate
-  /** Task cards only: the day it is planned for (Week view). */
+  /** Task cards only: the day it is planned for (Calendar). */
   scheduled?: ISODate
   /** Task cards only: "HH:MM-HH:MM" on its Week day (never shown as text). */
   time?: string

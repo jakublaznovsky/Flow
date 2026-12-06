@@ -43,7 +43,7 @@ async function open(files = seed()) {
   render(<App store={store} settings={settings} now={() => NOW} />)
   await screen.findByText('Set up Tauri')
   await user.keyboard('w')
-  const view = within(await screen.findByRole('region', { name: 'Week' }))
+  const view = within(await screen.findByRole('region', { name: 'Calendar' }))
   return { store, settings, user, view }
 }
 
@@ -52,20 +52,22 @@ const grid = (name: string) => day(name).querySelector<HTMLElement>('.cal-day')!
 const strip = (name: string) => day(name).querySelector<HTMLElement>('.week-strip')!
 const blockOf = (body: HTMLElement) => body.closest<HTMLElement>('.cal-block')!
 const px = (n: number) => `${n}px`
+/** Pixels from the grid's 00:00 to 07:00 (test positions below are written from 07:00). */
+const Y0 = 7 * HOUR_PX
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 20)) })
 
 /** A pointer gesture on the grid: down at `from` (y in px from 07:00), optional moves, up. */
 function gesture(el: HTMLElement, from: number, to: number[] = []) {
-  fireEvent.pointerDown(el, { clientX: 10, clientY: from, button: 0, pointerId: 1 })
-  for (const y of to) fireEvent.pointerMove(window, { clientX: 10, clientY: y, pointerId: 1 })
-  fireEvent.pointerUp(window, { clientX: 10, clientY: to.at(-1) ?? from, pointerId: 1 })
+  fireEvent.pointerDown(el, { clientX: 10, clientY: Y0 + from, button: 0, pointerId: 1 })
+  for (const y of to) fireEvent.pointerMove(window, { clientX: 10, clientY: Y0 + y, pointerId: 1 })
+  fireEvent.pointerUp(window, { clientX: 10, clientY: Y0 + (to.at(-1) ?? from), pointerId: 1 })
 }
 
 describe('Week calendar: layout', () => {
   it('puts timed tasks and items in the grid at their time, untimed ones in the strip', async () => {
     await open()
     const spec = within(grid('Fri 6 Nov')).getByRole('button', { name: 'Write spec, Friday 09:00 to 10:30' })
-    expect(blockOf(spec).style.top).toBe(px(2 * HOUR_PX))
+    expect(blockOf(spec).style.top).toBe(px(Y0 + 2 * HOUR_PX))
     expect(blockOf(spec).style.height).toBe(px(1.5 * HOUR_PX))
     expect(blockOf(spec)).toHaveClass('is-task')
     expect(within(strip('Fri 6 Nov')).getByText('Plan release')).toBeInTheDocument()
@@ -74,18 +76,18 @@ describe('Week calendar: layout', () => {
 
     const swim = within(grid('Thu 5 Nov')).getByRole('button', { name: 'Swim, Thursday 18:00 to 19:30' })
     expect(blockOf(swim)).toHaveClass('is-item')
-    expect(blockOf(swim).style.top).toBe(px(11 * HOUR_PX))
+    expect(blockOf(swim).style.top).toBe(px(Y0 + 11 * HOUR_PX))
     // A timed Today task sits in today's grid.
     expect(within(grid('Wed 4 Nov')).getByRole('button', { name: 'Fix bug, Wednesday 15:00 to 16:00' })).toBeInTheDocument()
     expect(within(strip('Wed 4 Nov')).queryByText('Fix bug')).toBeNull()
   })
 
-  it('shows hour numbers 7…24 on the axis and no time text anywhere outside aria-labels', async () => {
+  it('shows hour numbers 0…24 on the axis and no time text anywhere outside aria-labels', async () => {
     await open()
     const axis = document.querySelector('.cal-axis')!
     expect([...axis.querySelectorAll('.cal-hour')].map((e) => e.textContent)).toEqual(
-      Array.from({ length: 18 }, (_, i) => String(7 + i)))
-    const week = screen.getByRole('region', { name: 'Week' })
+      Array.from({ length: 25 }, (_, i) => String(i)))
+    const week = screen.getByRole('region', { name: 'Calendar' })
     expect(week.textContent).not.toMatch(/\d:\d\d/)
     for (const el of week.querySelectorAll('*')) {
       for (const a of el.attributes) if (a.name !== 'aria-label' && a.name !== 'style') expect(a.value).not.toMatch(/\d:\d\d/)
@@ -106,11 +108,104 @@ describe('Week calendar: layout', () => {
     expect([read.style.left, read.style.width]).toEqual(['0%', '100%'])
   })
 
-  it('scrolls the grid to the current hour this week, to 07:00 on other weeks', async () => {
-    await open()
+  it('scrolls the grid to the current hour this week; paging keeps the position', async () => {
+    const { user } = await open()
     const scroller = document.querySelector<HTMLElement>('.week-cal')!
     expect(scroller.style.getPropertyValue('--hour-px')).toBe(`${HOUR_PX}px`)
-    expect(scroller.scrollTop).toBe((14 - 7 - 1) * HOUR_PX)
+    expect(scroller.scrollTop).toBe((14 - 1) * HOUR_PX)
+    scroller.scrollTop = 100
+    await user.click(screen.getByRole('button', { name: 'Next week' }))
+    await settle()
+    expect(document.querySelector<HTMLElement>('.week-cal')!.scrollTop).toBe(100)
+  })
+
+  it('scrolls when the grid first appears after Month: current hour this period, 07:00 otherwise', async () => {
+    const { user } = await open()
+    const views = within(screen.getByRole('radiogroup', { name: 'Calendar view' }))
+    await user.click(views.getByRole('radio', { name: 'Month' }))
+    expect(document.querySelector('.week-cal')).toBeNull()
+    await user.click(views.getByRole('radio', { name: 'Week' }))
+    expect(document.querySelector<HTMLElement>('.week-cal')!.scrollTop).toBe((14 - 1) * HOUR_PX)
+    await user.click(views.getByRole('radio', { name: 'Month' }))
+    await user.click(screen.getByRole('button', { name: 'Next month' }))
+    await user.click(views.getByRole('radio', { name: 'Week' }))
+    expect(document.querySelector<HTMLElement>('.week-cal')!.scrollTop).toBe(7 * HOUR_PX)
+  })
+})
+
+describe('Week calendar: off-screen hints', () => {
+  const withEarly = () => {
+    const files = seed()
+    files['calendar/2026-W45.md'] = calendar(calItem('c1', 'Swim', '2026-11-05', '18:00-19:30') + calItem('c2', 'Run', '2026-11-05', '05:00-06:00'))
+    return files
+  }
+  /** Shows 08:00-16:00 of the grid (jsdom has no layout: the grid starts at the scroller's top). */
+  const scrollTo = (el: HTMLElement, hour: number) => {
+    el.scrollTop = hour * HOUR_PX
+    fireEvent.scroll(el)
+  }
+
+  it('shows an arrow while a block is entirely above or below the visible grid, and hides it once it shows', async () => {
+    await open(withEarly())
+    const scroller = document.querySelector<HTMLElement>('.week-cal')!
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 8 * HOUR_PX })
+    scrollTo(scroller, 8)
+    const thu = within(day('Thu 5 Nov'))
+    expect(await thu.findByRole('button', { name: 'Earlier items on Thursday' })).toBeInTheDocument()
+    expect(thu.getByRole('button', { name: 'Later items on Thursday' })).toBeInTheDocument()
+    expect(within(day('Mon 2 Nov')).queryByRole('button', { name: /items on Monday/ })).toBeNull()
+    expect(thu.getByRole('button', { name: 'Earlier items on Thursday' }).textContent).toBe('')
+
+    scrollTo(scroller, 5.5) // 05:30-13:30: Run partly visible, Swim still below
+    await waitFor(() => expect(thu.queryByRole('button', { name: 'Earlier items on Thursday' })).toBeNull())
+    expect(thu.getByRole('button', { name: 'Later items on Thursday' })).toBeInTheDocument()
+    scrollTo(scroller, 12) // 12:00-20:00: Swim visible, Run above
+    await waitFor(() => expect(thu.queryByRole('button', { name: 'Later items on Thursday' })).toBeNull())
+    expect(thu.getByRole('button', { name: 'Earlier items on Thursday' })).toBeInTheDocument()
+  })
+
+  it('re-measures when a strip or grid changes size (a growing strip moves every grid down)', async () => {
+    const observed: Element[] = []
+    const callbacks: ((entries: unknown[]) => void)[] = []
+    const saved = window.ResizeObserver
+    window.ResizeObserver = class {
+      constructor(cb: (entries: unknown[]) => void) { callbacks.push(cb) }
+      observe(el: Element) { observed.push(el) }
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver
+    try {
+      await open(withEarly())
+      const thuTop = day('Thu 5 Nov').querySelector('.week-col-top')!
+      expect(observed).toContain(thuTop)
+      expect(observed).toContain(grid('Thu 5 Nov'))
+      const scroller = document.querySelector<HTMLElement>('.week-cal')!
+      Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 8 * HOUR_PX })
+      scroller.scrollTop = 5.5 * HOUR_PX // Run (05:00-06:00) partly visible: no Earlier arrow
+      fireEvent.scroll(scroller)
+      const thu = within(day('Thu 5 Nov'))
+      await waitFor(() => expect(thu.queryByRole('button', { name: 'Earlier items on Thursday' })).toBeNull())
+      // The strip grows by 2 hours' height: the grid's 05:00-06:00 now sits under it.
+      Object.defineProperty(thuTop, 'offsetHeight', { configurable: true, value: 2 * HOUR_PX })
+      act(() => { for (const cb of callbacks) cb([]) })
+      expect(await thu.findByRole('button', { name: 'Earlier items on Thursday' })).toBeInTheDocument()
+    } finally {
+      window.ResizeObserver = saved
+    }
+  })
+
+  it('an arrow scrolls the nearest hidden block into view with an hour of context, creating nothing', async () => {
+    const { user } = await open(withEarly())
+    const scroller = document.querySelector<HTMLElement>('.week-cal')!
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 8 * HOUR_PX })
+    scrollTo(scroller, 8)
+    const thu = within(day('Thu 5 Nov'))
+    await user.click(await thu.findByRole('button', { name: 'Earlier items on Thursday' }))
+    expect(scroller.scrollTop).toBe(4 * HOUR_PX)
+    await waitFor(() => expect(thu.queryByRole('button', { name: 'Earlier items on Thursday' })).toBeNull())
+    await user.click(thu.getByRole('button', { name: 'Later items on Thursday' }))
+    expect(scroller.scrollTop).toBe((20.5 - 8) * HOUR_PX)
+    expect(screen.queryByRole('textbox', { name: 'New item title' })).toBeNull()
   })
 })
 
@@ -120,7 +215,7 @@ describe('Week calendar: week-only items', () => {
     gesture(grid('Thu 5 Nov'), 2 * HOUR_PX + 5)
     const input = await screen.findByRole('textbox', { name: 'New item title' })
     expect(input).toHaveFocus()
-    expect(blockOf(input).style.top).toBe(px(2 * HOUR_PX))
+    expect(blockOf(input).style.top).toBe(px(Y0 + 2 * HOUR_PX))
     expect(blockOf(input).style.height).toBe(px(HOUR_PX))
     await user.type(input, 'Dentist{Enter}')
     await waitFor(() => expect(store.files['calendar/2026-W45.md']).toContain('title: Dentist'))
@@ -149,10 +244,10 @@ describe('Week calendar: week-only items', () => {
     const input = await screen.findByRole('textbox', { name: 'New item title' })
     await user.type(input, 'bwp')
     expect(input).toHaveValue('bwp')
-    expect(screen.getByRole('region', { name: 'Week' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Calendar' })).toBeInTheDocument()
     await user.dblClick(within(grid('Thu 5 Nov')).getByRole('button', { name: /^Swim/ }))
     await user.type(screen.getByRole('textbox', { name: 'Rename Swim' }), 'b')
-    expect(screen.getByRole('region', { name: 'Week' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Calendar' })).toBeInTheDocument()
   })
 
   it('a drag-created item is saved with the dragged span', async () => {
@@ -198,7 +293,7 @@ describe('Week calendar: week-only items', () => {
     expect(within(grid('Thu 5 Nov')).getByRole('button', { name: 'Swim, Thursday 18:15 to 19:45' })).toHaveFocus()
     await user.keyboard('{Alt>}{Shift>}{ArrowUp}{ArrowUp}{/Shift}{/Alt}')
     await waitFor(() => expect(store.files['calendar/2026-W45.md']).toContain('time: "18:15-19:15"'))
-    expect(screen.getByRole('region', { name: 'Week' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Calendar' })).toBeInTheDocument()
   })
 
   it('moving and resizing an item with the pointer snaps to 15 minutes', async () => {
@@ -218,15 +313,15 @@ describe('Week calendar: week-only items', () => {
     await open()
     const swim = within(grid('Thu 5 Nov')).getByRole('button', { name: /^Swim/ })
     const bottom = blockOf(swim).querySelector<HTMLElement>('.cal-block-edge.is-bottom')!
-    fireEvent.pointerDown(bottom, { clientX: 10, clientY: 12 * HOUR_PX, button: 0, pointerId: 1 })
-    fireEvent.pointerMove(window, { clientX: 10, clientY: 13 * HOUR_PX, pointerId: 1 })
+    fireEvent.pointerDown(bottom, { clientX: 10, clientY: Y0 + 12 * HOUR_PX, button: 0, pointerId: 1 })
+    fireEvent.pointerMove(window, { clientX: 10, clientY: Y0 + 13 * HOUR_PX, pointerId: 1 })
     expect(document.documentElement.dataset.calGesture).toBe('resize')
-    fireEvent.pointerUp(window, { clientX: 10, clientY: 13 * HOUR_PX, pointerId: 1 })
+    fireEvent.pointerUp(window, { clientX: 10, clientY: Y0 + 13 * HOUR_PX, pointerId: 1 })
     expect(document.documentElement.dataset.calGesture).toBeUndefined()
     await settle()
     const body = within(grid('Thu 5 Nov')).getByRole('button', { name: /^Swim/ })
-    fireEvent.pointerDown(body, { clientX: 10, clientY: 11 * HOUR_PX + 12, button: 0, pointerId: 1 })
-    fireEvent.pointerMove(window, { clientX: 10, clientY: 12 * HOUR_PX, pointerId: 1 })
+    fireEvent.pointerDown(body, { clientX: 10, clientY: Y0 + 11 * HOUR_PX + 12, button: 0, pointerId: 1 })
+    fireEvent.pointerMove(window, { clientX: 10, clientY: Y0 + 12 * HOUR_PX, pointerId: 1 })
     expect(document.documentElement.dataset.calGesture).toBe('move')
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(document.documentElement.dataset.calGesture).toBeUndefined()

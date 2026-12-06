@@ -80,9 +80,10 @@ function seedFiles(today: string): Record<string, string> {
   }
   files[`reviews/${isoWeek(ago(7))}.md`] =
     `---\nweek: ${isoWeek(ago(7))}\nfocus_project: learn-spanish\nintention: Twenty minutes of Spanish every day\n---\nGood momentum on the app. Spanish slipped midweek; short sessions work better for me.\n`
-  // A few week-only calendar items (Week view only), each in its ISO week's file.
+  // A few week-only calendar items (Calendar only), each in its ISO week's file.
   const items: [string, string, string][] = [
     ['Lunch with Sam', today, '12:30-13:30'], ['Dentist', addDays(today, 1), '14:00-14:45'], ['Swim', addDays(today, 3), '15:30-17:00'],
+    ['Morning run', today, '06:00-06:45'], // before 07:00: the grid's "Earlier items" hint
   ]
   items.forEach(([title, date, time], k) => {
     const path = `calendar/${isoWeek(date)}.md`

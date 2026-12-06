@@ -147,7 +147,7 @@ export function setTaskTime(d: FlowData, ref: string, time: string | null): Chan
   return { data: { ...d, projects: { ...d.projects, [project.slug]: project } }, changed: [path] }
 }
 
-/** A day's task cards split for the Week grid: timed ones (with their block, earliest first) and untimed ones. */
+/** A day's task cards split for the time grid: timed ones (with their block, earliest first) and untimed ones. */
 export function splitByTime(cards: Card[]): { timed: (Card & { block: TimeBlock })[]; untimed: Card[] } {
   const timed: (Card & { block: TimeBlock })[] = []
   const untimed: Card[] = []

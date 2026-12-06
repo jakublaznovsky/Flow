@@ -3,10 +3,15 @@ import { useDraggable, useDroppable } from '@dnd-kit/core'
 import type { Card as CardData } from '../model/board'
 import type { DoneEntry, ISODate } from '../model/types'
 
-/** What is being dragged with dnd-kit: the task ref and how the overlay shows it. */
-export interface DragItem { ref: string; title: string; color?: string; kind: 'card' | 'today' | 'done' }
+/**
+ * What is being dragged with dnd-kit and how the overlay shows it: a task (by ref) or, from a Month
+ * cell, a week-only item (by id; it keeps its time).
+ */
+export type DragItem =
+  | { kind: 'card' | 'today' | 'done'; ref: string; title: string; color?: string }
+  | { kind: 'item'; id: string; title: string; time: string; color?: undefined }
 
-function useWeekDrag(id: string, item: DragItem) {
+export function useWeekDrag(id: string, item: DragItem) {
   return useDraggable({ id, data: item })
 }
 

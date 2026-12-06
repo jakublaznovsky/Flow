@@ -19,7 +19,7 @@ interface Props {
 }
 
 /**
- * Outlook-style month/year popover under the Week view title: the year with ↑ (previous) and
+ * Outlook-style month/year popover under the Calendar title: the year with ↑ (previous) and
  * ↓ (next) buttons and a 4×3 grid of months. Arrow keys move between months (Left/Right ±1,
  * Up/Down ±4, across years), Enter/Space choose, Escape closes, Tab cycles inside. Keys never
  * reach the app's shortcuts while it is open.
@@ -98,7 +98,7 @@ export default function MonthPicker({ current, today, onChoose, onClose, anchor 
           <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M6 2.5v7M3 6.5l3 3 3-3" /></svg>
         </button>
       </div>
-      <div className="month-grid">
+      <div className="month-picker-grid">
         {SHORT.map((name, m) => {
           const isCurrent = year === curYear && m === curMonth
           const isToday = year === todayYear && m === todayMonth
@@ -106,7 +106,7 @@ export default function MonthPicker({ current, today, onChoose, onClose, anchor 
             <button
               key={name} type="button" data-month={m} tabIndex={m === active ? 0 : -1}
               aria-label={`${LONG[m]} ${year}`} aria-current={isCurrent ? 'true' : undefined}
-              className={`month-cell${isToday ? ' is-today' : ''}`}
+              className={`month-picker-cell${isToday ? ' is-today' : ''}`}
               onClick={() => choose(m)} onFocus={() => setActive(m)}
             >
               {name}

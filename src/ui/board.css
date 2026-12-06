@@ -9,6 +9,11 @@
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .topbar { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-4) var(--space-6) var(--space-3); min-height: 62px; }
 .header-slot { flex: 1; min-width: 0; }
+/* The calendar header never shrinks under its content: the search box gives way first (to 160px). */
+.header-slot:has(> .week-head) { flex: 1 0 auto; }
+.topbar:has(.week-head) .topbar-tools { flex: 0 1 auto; min-width: 0; }
+.topbar:has(.week-head) .search { flex: 0 1 280px; min-width: 160px; }
+.topbar:has(.week-head) .dictate { flex: 0 1 calc(280px + 34px + var(--space-2)); min-width: 200px; }
 .focus-slot { padding: 0 var(--space-6); }
 .focus-slot:empty { display: none; }
 .content { flex: 1; min-height: 0; display: flex; }
@@ -567,9 +572,10 @@ input.quick-capture, input.quick-capture:focus {
 }
 .plan-for input[type='date']:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 
-/* ---------- Week ---------- */
+/* ---------- Calendar (Day / Week / Month) ---------- */
 .week-view { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--space-3); }
-.week-head { display: flex; align-items: center; gap: var(--space-4); }
+.week-head { display: flex; align-items: center; gap: var(--space-2); }
+.week-num { flex: none; font-size: 13px; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .week-head h2 { margin: 0; font-size: 16px; font-weight: 650; letter-spacing: -0.01em; }
 /* The title box is as wide as its widest text, so the arrows after it never move. */
 .week-title { position: relative; flex: none; }
@@ -591,25 +597,45 @@ input.quick-capture, input.quick-capture:focus {
 .month-picker-head { display: flex; align-items: center; gap: 2px; margin-bottom: var(--space-2); }
 .month-picker-year { flex: 1; font-size: 14px; font-weight: 650; font-variant-numeric: tabular-nums; padding-left: 4px; }
 .month-picker-head .icon-btn { width: 28px; height: 28px; }
-.month-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
-.month-cell {
+.month-picker-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.month-picker-cell {
   padding: 8px 0; background: none; border: 1px solid transparent; border-radius: var(--radius-md);
   color: var(--text); font: inherit; font-size: 13px; cursor: pointer;
   transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
 }
-.month-cell:hover { background: var(--surface-hover); }
-.month-cell.is-today { border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--accent-text); }
-.month-cell[aria-current='true'] { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
-.month-cell[aria-current='true']:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
-.week-nav { display: flex; align-items: center; gap: var(--space-1); }
+.month-picker-cell:hover { background: var(--surface-hover); }
+.month-picker-cell.is-today { border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--accent-text); }
+.month-picker-cell[aria-current='true'] { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
+.month-picker-cell[aria-current='true']:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.week-nav { display: flex; align-items: center; gap: 2px; flex: none; }
 .week-nav .btn { padding: 4px 12px; }
+.week-nav .icon-btn { width: 36px; height: 36px; }
+/* Day | Week | Month: a segmented control, right of the nav. */
+.view-switch {
+  display: inline-flex; flex: none; margin-left: var(--space-2); padding: 2px; gap: 2px;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-md);
+}
+.view-switch [role='radio'] {
+  padding: 3px 12px; background: none; border: 0; border-radius: calc(var(--radius-md) - 2px);
+  color: var(--text-muted); font: inherit; font-size: 13px; cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.view-switch [role='radio']:hover { color: var(--text); }
+.view-switch [role='radio'][aria-checked='true'] { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: var(--shadow-sm); }
 .icon-btn {
   width: 30px; height: 30px; display: grid; place-items: center; padding: 0; font-size: 18px; line-height: 1;
   background: none; border: 1px solid transparent; border-radius: var(--radius-md); color: var(--text-muted);
   transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
 }
 .icon-btn:hover { background: var(--surface-hover); color: var(--text); }
-.week-board { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+.week-board { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+/* Edge-drag paging: a subtle accent band on the edge being held (40 px, the paging band). */
+.cal-edge {
+  position: absolute; top: 0; bottom: 0; width: 40px; z-index: 5; pointer-events: none;
+  border-radius: var(--radius-lg);
+}
+.cal-edge.is-prev { left: 0; background: linear-gradient(to right, color-mix(in srgb, var(--accent) 28%, transparent), transparent); box-shadow: inset 2px 0 0 var(--accent); }
+.cal-edge.is-next { right: 0; background: linear-gradient(to left, color-mix(in srgb, var(--accent) 28%, transparent), transparent); box-shadow: inset -2px 0 0 var(--accent); }
 .week-col {
   display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: var(--space-2) var(--space-1) var(--space-1);
   background: var(--surface-2); border: 1px solid transparent; border-radius: var(--radius-lg);
@@ -671,7 +697,7 @@ input.quick-capture, input.quick-capture:focus {
 /* ---------- Week calendar (time grid) ---------- */
 /*
  * One scroller: the axis plus 7 day columns. Each column is a subgrid (row 1: header + untimed strip,
- * sticky; row 2: the 07:00–24:00 grid), so every day's 07:00 line sits at the same height.
+ * sticky; row 2: the 00:00–24:00 grid), so every day's hour lines sit at the same heights.
  * --hour-px is set inline from HOUR_PX (CalendarBlock.tsx).
  */
 .week-cal {
@@ -681,8 +707,9 @@ input.quick-capture, input.quick-capture:focus {
   display: grid; grid-template-columns: 26px repeat(7, minmax(0, 1fr)); grid-template-rows: auto auto;
   align-content: start; column-gap: var(--space-2); scrollbar-width: thin;
 }
+.week-view.is-day .week-cal { grid-template-columns: 26px minmax(0, 1fr); }
 .week-cal-corner { grid-column: 1; grid-row: 1; position: sticky; top: 0; z-index: 4; background: var(--bg); }
-.cal-axis { grid-column: 1; grid-row: 2; position: relative; height: calc(17 * var(--hour-px)); margin: 10px 0 14px; }
+.cal-axis { grid-column: 1; grid-row: 2; position: relative; height: calc(24 * var(--hour-px)); margin: 10px 0 14px; }
 .cal-hour {
   position: absolute; right: 3px; transform: translateY(-50%); font-size: 11px; line-height: 1;
   color: var(--text-muted); font-variant-numeric: tabular-nums;
@@ -708,6 +735,24 @@ input.quick-capture, input.quick-capture:focus {
   background-size: 100% var(--hour-px); box-shadow: 0 1px 0 var(--cal-line);
 }
 .cal-day.is-over { background-color: color-mix(in srgb, var(--accent) 6%, transparent); }
+/*
+ * Off-screen hints (offscreen.tsx): a layer over the whole day grid whose arrows stick to the top of
+ * the visible grid (just below the sticky strip row, `top` set inline) and to the scroller's bottom.
+ */
+.cal-hints {
+  position: absolute; inset: 0; z-index: 6; pointer-events: none;
+  display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+}
+.cal-hint {
+  position: sticky; pointer-events: auto; width: 26px; height: 18px; margin: 3px 0; padding: 0;
+  display: grid; place-items: center; cursor: pointer; color: var(--text-muted);
+  background: color-mix(in srgb, var(--surface) 92%, transparent); border: 1px solid var(--border-strong);
+  border-radius: 999px; box-shadow: var(--shadow-sm);
+  transition: color var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+.cal-hint.is-down { bottom: 4px; margin-top: auto; }
+.cal-hint:hover { color: var(--accent-text); background: var(--surface-hover); }
+.cal-hint:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 .cal-block { position: absolute; z-index: 1; padding: 1px 2px 1px 1px; min-width: 0; }
 .cal-block-body {
@@ -758,6 +803,81 @@ html[data-cal-gesture='move'], html[data-cal-gesture='move'] * { cursor: grabbin
 }
 .cal-block-input::placeholder { color: var(--text-faint); }
 .week-view.is-gesture, .week-view.is-gesture * { user-select: none; }
+
+/* ---------- Month calendar ---------- */
+/* A weekday row, then 6 equal rows of day cells filling the area (an optional muted week-number column first). */
+.month-grid {
+  flex: 1; min-height: 0; display: grid; gap: 4px;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-rows: auto repeat(var(--month-rows, 6), minmax(0, 1fr));
+}
+.month-grid.has-week-num { grid-template-columns: 26px repeat(7, minmax(0, 1fr)); }
+.month-weekday { padding: 0 var(--space-2); font-size: 12px; font-weight: 600; color: var(--text-muted); }
+.month-week-num {
+  display: flex; justify-content: flex-end; padding: 6px 3px 0 0; font-size: 11px; color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+.month-cell {
+  display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; padding: 3px 4px 4px;
+  background: var(--surface-2); border: 1px solid transparent; border-radius: var(--radius-md);
+  transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+.month-cell header { display: flex; flex: none; }
+.month-day-num {
+  min-width: 22px; height: 22px; padding: 0 5px; font-size: 12px; font-weight: 600; color: var(--text);
+  background: none; border: 0; border-radius: 999px; cursor: pointer; font-variant-numeric: tabular-nums;
+}
+.month-day-num:hover { background: var(--surface-hover); }
+.month-day-num:focus-visible, .month-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.month-cell.is-today { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.month-cell.is-today .month-day-num { color: var(--accent-text); }
+.month-cell.is-past { opacity: 0.55; }
+.month-cell.is-outside { opacity: 0.45; }
+.month-cell.is-outside .month-day-num { color: var(--text-muted); }
+.month-cell.is-over { border-color: var(--accent); }
+/* Past/outside days stay dim, but light up as a drop target. */
+.month-cell.is-past.is-over, .month-cell.is-outside.is-over { opacity: 0.9; background: var(--accent-soft); }
+.month-entries {
+  list-style: none; margin: 2px 0 0; padding: 0; flex: 0 1 auto; min-height: 0; overflow: hidden;
+  display: flex; flex-direction: column; gap: 2px;
+}
+.month-entry {
+  --project: var(--border-strong);
+  /* A fixed 18px line (MonthView's LINE_PX): the cell shows as many as fit, never squeezed. */
+  flex: none; box-sizing: border-box; height: 18px;
+  display: flex; align-items: center; gap: 4px; min-width: 0; padding: 1px 6px 1px 8px; font-size: 12px; line-height: 16px;
+  color: var(--text); border-radius: var(--radius-sm); white-space: nowrap; overflow: hidden;
+}
+.month-entry > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.month-entry.is-task {
+  background: color-mix(in srgb, var(--project) 15%, var(--surface)); box-shadow: inset 3px 0 0 var(--project);
+}
+.month-entry.is-today {
+  color: var(--text-muted); background: color-mix(in srgb, var(--surface) 60%, transparent);
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--project) 55%, transparent), inset 0 0 0 1px var(--border-strong);
+}
+.month-entry.is-item { background: color-mix(in srgb, var(--success) 22%, var(--surface)); box-shadow: inset 3px 0 0 var(--success); }
+.month-entry.is-done { padding-left: 4px; color: var(--text-muted); }
+.month-entry.is-done svg { flex: none; color: var(--success); }
+.month-entry.is-done span { text-decoration: line-through; text-decoration-color: var(--text-faint); }
+.month-entry.is-draggable { cursor: grab; touch-action: none; }
+.month-entry.is-draggable:hover { filter: brightness(0.97); }
+.month-entry.is-placeholder { opacity: 0.4; }
+.month-entry.is-overlay {
+  max-width: 220px; cursor: grabbing; pointer-events: none; background-color: var(--surface);
+  box-shadow: inset 3px 0 0 var(--project), var(--shadow-lg);
+}
+.month-entry.is-item.is-overlay { background: color-mix(in srgb, var(--success) 22%, var(--surface)); box-shadow: inset 3px 0 0 var(--success), var(--shadow-lg); }
+.month-entry.is-done.is-overlay { box-shadow: var(--shadow-lg); }
+.month-more {
+  flex: none; align-self: flex-start; height: 18px; margin-top: 2px; padding: 0 6px; font-size: 11.5px; line-height: 18px;
+  color: var(--text-muted); background: none; border: 0; border-radius: var(--radius-sm); cursor: pointer;
+}
+.month-more:hover { color: var(--text); background: var(--surface-hover); }
 
 /* ---------- Weekly review ---------- */
 /* The card fills the main area (the view's padding around it); long steps scroll the view. */
@@ -871,3 +991,5 @@ html[data-cal-gesture='move'], html[data-cal-gesture='move'] * { cursor: grabbin
 .settings-check { display: inline-flex; align-items: center; gap: var(--space-2); cursor: pointer; }
 .settings-check:has(input:disabled) { cursor: default; color: var(--text-muted); }
 .settings-shortcut { margin-top: var(--space-2); }
+.settings-week-number { margin-bottom: var(--space-4); }
+.settings-version { margin: var(--space-6) 0 0; font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }

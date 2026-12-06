@@ -7,7 +7,7 @@ const SPEED = 12
 interface Box { left: number; right: number; top: number; bottom: number }
 
 /**
- * How far the Week grid scrolls this frame for a pointer at (x, y): only with the pointer inside the
+ * How far the time grid scrolls this frame for a pointer at (x, y): only with the pointer inside the
  * scroller, upward in the band just below the sticky strip row (`stripBottom`), downward in the band
  * above the scroller's bottom. Anywhere else (the drawer above, the strips, outside): 0.
  */
@@ -20,7 +20,7 @@ export function edgeStep(box: Box, stripBottom: number, x: number, y: number): n
 }
 
 /**
- * Edge auto-scroll for drags over the Week grid. `update(x, y)` on every pointer move; while the
+ * Edge auto-scroll for drags over the time grid. `update(x, y)` on every pointer move; while the
  * pointer stays in an edge band a frame loop keeps scrolling (and calls `onScroll`, so the drag can
  * re-measure under a still pointer). `stop()` on drop/cancel; it also stops on unmount.
  */

@@ -5,7 +5,7 @@ export type Extra = Record<string, unknown>;                   // unknown frontm
 export interface Step { text: string; done: boolean; extra: Extra }
 export interface Task { id: string; title: string; status: TaskStatus; firstStep?: string;
   created: ISODate; planned?: ISODate; done?: ISODate; scheduled?: ISODate; steps?: Step[]
-  /** "HH:MM-HH:MM" on the task's Week day (scheduled day, or today for status today). Week view only. */
+  /** "HH:MM-HH:MM" on the task's calendar day (scheduled day, or today for status today). Calendar only. */
   time?: string; extra: Extra }
 export interface Project { slug: string; title: string; status: ProjectStatus; color: string;
   goal?: string; created: ISODate; tasks: Task[]; body: string; extra: Extra }

@@ -1,7 +1,10 @@
 // Real-browser smoke test: run `npm run dev` first, then `node scripts/smoke.mjs`.
 // Uses Playwright (installed globally); drives real pointer drag-and-drop.
-// Writes docs/screenshot.png, screenshot-dark.png, screenshot-progress.png, screenshot-week.png.
-// Week: strip drops (no time), past-day drop = done, calendar items by click/drag, resize, move, strip <-> grid.
+// Writes docs/screenshot.png, screenshot-dark.png, screenshot-progress.png, screenshot-week.png,
+// screenshot-month.png.
+// Calendar (Week): strip drops (no time), past-day drop = done, items by click/drag, resize, move,
+// strip <-> grid; off-screen hint; Day/Week/Month and their arrows; Month drags (cell -> cell,
+// cell <-> drawer, an item to another week); week number; edge-drag paging to next week's Monday.
 import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
 const { chromium } = require('playwright')
@@ -33,7 +36,7 @@ async function key(page, k) {
 const browser = await chromium.launch()
 try {
   const page = await browser.newPage({ viewport: VIEWPORT, deviceScaleFactor: 2, colorScheme: 'light' })
-  // FLOW_NOW (e.g. 2026-11-12T10:00) pins the page's clock, to run the day-dependent Week steps.
+  // FLOW_NOW (e.g. 2026-12-10T10:00) pins the page's clock, to run the day-dependent Calendar steps.
   if (process.env.FLOW_NOW) await page.clock.setFixedTime(new Date(process.env.FLOW_NOW))
   await page.goto(url)
   const col = (name) => page.getByRole('region', { name, exact: true })
@@ -223,9 +226,9 @@ try {
   if (await col('Tomorrow').getByText(tomorrowTitle).count()) fail(`"${tomorrowTitle}" is still in Tomorrow after parking`)
   console.log(`ok: "${tomorrowTitle}" parked in the Parking lot`)
 
-  // --- Week: drag from Unscheduled to a future day (key w) ---
+  // --- Calendar (Week view): drag from Unscheduled to a future day (key w) ---
   await key(page, 'w')
-  const week = page.getByRole('region', { name: 'Week', exact: true })
+  const week = page.getByRole('region', { name: 'Calendar', exact: true })
   /** A day's untimed strip (header + list): a drop there gives the day without a time. */
   const strip = (day) => day.locator('.week-col-top')
   await week.waitFor({ timeout: 3000 })
@@ -271,7 +274,11 @@ try {
   await drag(page, weekCard, strip(dayCol)) // the strip: the day without a time
   await strip(dayCol).getByText(weekTitle).waitFor({ timeout: 3000 })
   // Screenshot from 08:00 down, so the seed's timed tasks and week-only items show.
-  await week.locator('.week-cal').evaluate((el) => { el.scrollTop = 48 })
+  await week.locator('.week-cal').evaluate((el) => {
+    const grid = el.querySelector('.cal-day')
+    const strip = el.querySelector('.week-col-top')
+    el.scrollTop += grid.getBoundingClientRect().top + 8 * 48 - strip.getBoundingClientRect().bottom
+  })
   await page.waitForTimeout(800)
   await shot(page, 'screenshot-week.png')
   console.log(`ok: "${weekTitle}" scheduled for ${target}${nextWeek ? ' (next week)' : ''}`)
@@ -336,11 +343,11 @@ try {
       await cal.evaluate((el, [date, min]) => {
         const grid = el.querySelector(`[data-grid-date="${date}"]`)
         const strip = grid.closest('.week-col').querySelector('.week-col-top')
-        const y = grid.getBoundingClientRect().top + ((min - 420) / 60) * 48
+        const y = grid.getBoundingClientRect().top + (min / 60) * 48
         el.scrollTop += y - (strip.getBoundingClientRect().bottom + 120)
       }, [await dateOf(i), min])
       const g = await cols.nth(i).locator('.cal-day').boundingBox()
-      return { x: g.x + g.width * dx, y: g.y + ((min - 420) / 60) * 48 }
+      return { x: g.x + g.width * dx, y: g.y + (min / 60) * 48 }
     }
     const block = (title) => week.locator('.cal-block').filter({ has: page.locator(`.cal-block-body[aria-label^="${title}, "]`) })
     const label = async (title) => block(title).locator('.cal-block-body').getAttribute('aria-label')
@@ -429,13 +436,13 @@ try {
       const date = await dateOf(i)
       await cal.evaluate((el) => { el.scrollTop = 0 })
       const c = await card.boundingBox()
-      p = await at(i, 7 * 60 + 20)
+      p = await at(i, 20)
       await page.mouse.move(c.x + c.width / 2, c.y + c.height / 2)
       await page.mouse.down()
       await page.mouse.move(p.x, p.y, { steps: 14 })
       await page.waitForTimeout(100)
       await page.mouse.up()
-      await expectLabel(t, `${weekday(date)} 07:15 to 08:15`, `task "${t}" dragged from its strip into the grid`)
+      await expectLabel(t, `${weekday(date)} 00:15 to 01:15`, `task "${t}" dragged from its strip into the grid`)
       if (await cols.nth(i).locator('.week-strip li', { hasText: t }).count()) fail(`"${t}" is still in the strip after the grid drop`)
       await page.waitForTimeout(100)
       const b = await block(t).locator('.cal-block-body').boundingBox()
@@ -452,14 +459,14 @@ try {
 
   }
 
-  // --- Week header: the ‹ button stays put for short and long titles; the month/year picker ---
+  // --- Calendar header: the ‹ button stays put for short and long titles; the month/year picker ---
   {
-    const weekHead = page.getByRole('group', { name: 'Week navigation' })
+    const weekHead = page.getByRole('group', { name: 'Calendar navigation' })
     const hb = await weekHead.boundingBox()
     const sb = await page.getByRole('search').boundingBox()
     const inBar = await weekHead.evaluate((el) => !!el.closest('.topbar') && !el.closest('.week-view'))
-    if (!inBar || Math.abs((hb.y + hb.height / 2) - (sb.y + sb.height / 2)) > 4 || hb.x + hb.width > sb.x) fail(`week header not on the search row (head ${JSON.stringify(hb)}, search ${JSON.stringify(sb)})`)
-    else console.log('ok: week header sits in the top bar, left of the search box on its row')
+    if (!inBar || Math.abs((hb.y + hb.height / 2) - (sb.y + sb.height / 2)) > 4 || hb.x + hb.width > sb.x) fail(`calendar header not on the search row (head ${JSON.stringify(hb)}, search ${JSON.stringify(sb)})`)
+    else console.log('ok: calendar header sits in the top bar, left of the search box on its row')
     const prev = weekHead.getByRole('button', { name: 'Previous week' })
     const next = weekHead.getByRole('button', { name: 'Next week' })
     const titleBtn = weekHead.locator('.week-title-btn')
@@ -496,6 +503,204 @@ try {
     const back = (await titleBtn.innerText()).trim()
     if (after === before || back !== before) fail(`month picker: "${before}" → "${after}" → "${back}"`)
     else console.log(`ok: picked ${nm.label} → "${after}"; This week → "${back}"`)
+  }
+
+  // --- Calendar views: off-screen hint, Day / Week / Month and their arrows, Month drags, week
+  //     number, edge-drag paging. Dates are computed from the page's clock (FLOW_NOW). ---
+  {
+    const head = page.getByRole('group', { name: 'Calendar navigation' })
+    const titleText = async () => (await head.locator('.week-title-btn').innerText()).trim()
+    const radio = (name) => head.getByRole('radiogroup', { name: 'Calendar view' }).getByRole('radio', { name, exact: true })
+    const cal = week.locator('.week-cal')
+    const todayIso = await page.evaluate(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` })
+    const utc = (iso) => { const [y, m, d] = iso.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)) }
+    const plus = (iso, n) => { const d = utc(iso); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
+    const fmt = (iso, o) => utc(iso).toLocaleDateString('en-GB', { timeZone: 'UTC', ...o })
+    const longDay = (iso) => fmt(iso, { weekday: 'long' })
+    const dayTitle = (iso) => `${longDay(iso)} ${utc(iso).getUTCDate()} ${fmt(iso, { month: 'short' })} ${utc(iso).getUTCFullYear()}`
+    const monthTitle = (iso) => `${fmt(iso, { month: 'long' })} ${utc(iso).getUTCFullYear()}`
+    const monday = (iso) => plus(iso, -((utc(iso).getUTCDay() + 6) % 7))
+    const isoWeekNum = (iso) => { // ISO 8601: the week of its Thursday
+      const th = utc(plus(monday(iso), 3))
+      return Math.floor((th - Date.UTC(th.getUTCFullYear(), 0, 1)) / 86_400_000 / 7) + 1
+    }
+    const noTimeText = async (where) => {
+      const times = await page.evaluate(() => document.body.innerText.match(/\d{1,2}:\d{2}/g))
+      if (times) fail(`time text in the ${where}: ${times.join(', ')}`)
+      else console.log(`ok: no time text in the ${where}`)
+    }
+    const blockLabel = (title) => week.locator(`.cal-block-body[aria-label^="${title}, "]`).getAttribute('aria-label')
+    await head.getByRole('button', { name: 'This week', exact: true }).click()
+
+    // Off-screen hint: with 08:00 just below the sticky strips, the seed's 06:00 "Morning run" today
+    // is above the view; its column's up arrow sits below the strip, and a click scrolls to it.
+    {
+      const todayCol = week.locator('section.week-col[aria-current="date"]')
+      await cal.evaluate((el) => {
+        const col = el.querySelector('section.week-col[aria-current="date"]')
+        el.scrollTop += col.querySelector('.cal-day').getBoundingClientRect().top + 8 * 48 - col.querySelector('.week-col-top').getBoundingClientRect().bottom
+      })
+      const hint = todayCol.getByRole('button', { name: `Earlier items on ${longDay(todayIso)}`, exact: true })
+      await hint.waitFor({ timeout: 3000 })
+      const h = await hint.boundingBox()
+      const s = await todayCol.locator('.week-col-top').boundingBox()
+      if (h.y < s.y + s.height) fail(`hint arrow (top ${h.y}) is under the sticky strip (bottom ${s.y + s.height})`)
+      await hint.click()
+      await hint.waitFor({ state: 'detached', timeout: 3000 })
+      const b = await week.locator('.cal-block-body[aria-label^="Morning run, "]').boundingBox()
+      const c = await cal.boundingBox()
+      const s2 = await todayCol.locator('.week-col-top').boundingBox()
+      if (!(b.y + b.height > s2.y + s2.height && b.y < c.y + c.height)) fail('"Morning run" is not in view after the hint click')
+      else console.log(`ok: "Earlier items on ${longDay(todayIso)}" sits below the strip; a click shows "Morning run" and the arrow goes`)
+    }
+
+    // Day: one column for today; ‹ › page one day; Today returns.
+    {
+      await radio('Day').click()
+      await page.waitForFunction(() => document.querySelectorAll('section.week-col').length === 1, null, { timeout: 3000 })
+      const t0 = await titleText()
+      await head.getByRole('button', { name: 'Next day' }).click()
+      const t1 = await titleText()
+      await head.getByRole('button', { name: 'Previous day' }).click()
+      await head.getByRole('button', { name: 'Previous day' }).click()
+      const t2 = await titleText()
+      await head.getByRole('button', { name: 'Today', exact: true }).click()
+      const t3 = await titleText()
+      const want = [dayTitle(todayIso), dayTitle(plus(todayIso, 1)), dayTitle(plus(todayIso, -1)), dayTitle(todayIso)]
+      if ([t0, t1, t2, t3].join('|') !== want.join('|')) fail(`Day titles: ${[t0, t1, t2, t3].join(' / ')} (wanted ${want.join(' / ')})`)
+      else console.log(`ok: Day view, one column: "${t0}" → Next day "${t1}" → Previous day ×2 "${t2}" → Today`)
+      await noTimeText('Day view')
+    }
+
+    // Month: 6×7 cells; ‹ › page one month; This month returns.
+    const cells = () => week.locator('[data-month-date]').evaluateAll((els) => els.map((e) => e.getAttribute('data-month-date')))
+    const cell = (iso) => week.locator(`[data-month-date="${iso}"]`)
+    {
+      await radio('Month').click()
+      await week.locator('.month-grid').waitFor({ timeout: 3000 })
+      const n = (await cells()).length
+      const t0 = await titleText()
+      await head.getByRole('button', { name: 'Next month' }).click()
+      const t1 = await titleText()
+      await head.getByRole('button', { name: 'This month', exact: true }).click()
+      const t2 = await titleText()
+      const first = `${todayIso.slice(0, 8)}01`
+      const want = [monthTitle(first), monthTitle(plus(first, 32)), monthTitle(first)]
+      if (n !== 42) fail(`Month grid has ${n} cells, wanted 42`)
+      else if ([t0, t1, t2].join('|') !== want.join('|')) fail(`Month titles: ${[t0, t1, t2].join(' / ')} (wanted ${want.join(' / ')})`)
+      else console.log(`ok: Month view, 42 cells: "${t0}" → Next month "${t1}" → This month`)
+      await noTimeText('Month view')
+      await page.mouse.move(0, VIEWPORT.height - 1) // no hover highlight in the shot
+      await page.waitForTimeout(300)
+      await shot(page, 'screenshot-month.png')
+    }
+
+    // Month drags: a task from cell to cell; cell -> Unscheduled drawer -> cell; a week-only item to a
+    // cell in another week (it keeps its time: checked in Day view).
+    {
+      const dates = await cells()
+      const future = dates.filter((d) => d > todayIso)
+      const entry = week.locator('section.month-cell:not(.is-past) li.month-entry.is-draggable:not(.is-item):not(.is-done)').first()
+      const t = (await entry.innerText()).trim()
+      const from = await entry.evaluate((el) => el.closest('[data-month-date]').getAttribute('data-month-date'))
+      const to = [...future].reverse().find((d) => d !== from)
+      await drag(page, entry, cell(to))
+      await cell(to).locator('li.month-entry', { hasText: t }).waitFor({ timeout: 3000 })
+      if (await cell(from).locator('li.month-entry', { hasText: t }).count()) fail(`"${t}" is still on ${from} after the Month drop`)
+      else console.log(`ok: Month: "${t}" dragged from ${from} to ${to}`)
+
+      await page.waitForTimeout(100)
+      await drag(page, cell(to).locator('li.month-entry', { hasText: t }), tray)
+      await tray.locator('li.week-card', { hasText: t }).waitFor({ timeout: 3000 })
+      const back = future.find((d) => d !== to)
+      await page.waitForTimeout(100)
+      await drag(page, tray.locator('li.week-card', { hasText: t }), cell(back))
+      await cell(back).locator('li.month-entry', { hasText: t }).waitFor({ timeout: 3000 })
+      if (await tray.locator('li.week-card', { hasText: t }).count()) fail(`"${t}" is still in the drawer after the drop on ${back}`)
+      else console.log(`ok: Month: "${t}" dragged to the Unscheduled drawer, then from it to ${back}`)
+
+      // A seed item shown in a cell from today on (a busy cell may hide some behind "+N more").
+      const seedTimes = { 'Lunch with Sam': '12:30 to 13:30', Dentist: '14:00 to 14:45', Swim: '15:30 to 17:00' }
+      const item = week.locator('section.month-cell:not(.is-past) li.month-entry.is-item').filter({ hasText: /^(Lunch with Sam|Dentist|Swim)$/ }).first()
+      const it = (await item.innerText()).trim()
+      const src = await item.evaluate((el) => el.closest('[data-month-date]').getAttribute('data-month-date'))
+      const other = dates.includes(plus(src, 7)) ? plus(src, 7) : plus(src, -7)
+      await page.waitForTimeout(100)
+      await drag(page, item, cell(other))
+      await cell(other).locator('li.month-entry.is-item', { hasText: it }).waitFor({ timeout: 3000 })
+      await page.waitForTimeout(100)
+      await cell(other).locator('.month-day-num').click()
+      await page.waitForFunction(() => document.querySelectorAll('section.week-col').length === 1, null, { timeout: 3000 })
+      const got = await blockLabel(it)
+      const want = `${it}, ${longDay(other)} ${seedTimes[it]}`
+      if ((await titleText()) !== dayTitle(other)) fail(`day number opened "${await titleText()}", wanted "${dayTitle(other)}"`)
+      else if (got !== want) fail(`moved item: aria-label "${got}", wanted "${want}"`)
+      else console.log(`ok: Month: "${it}" moved from ${src} to ${other} (another week) keeps its time; its day number opens Day ("${got}")`)
+    }
+
+    // Week number: Settings "Show week number" → "Week NN" after the title (Day, Week), a column in Month.
+    {
+      await page.getByRole('button', { name: 'Settings', exact: true }).click()
+      const box = page.getByRole('checkbox', { name: 'Show week number' })
+      await box.check()
+      await key(page, 'w')
+      await week.waitFor({ timeout: 3000 })
+      await radio('Week').click()
+      await head.getByRole('button', { name: 'This week', exact: true }).click()
+      const num = head.locator('.week-num')
+      const text = (await num.innerText()).trim()
+      const tb = await head.locator('.week-title-btn').boundingBox()
+      const nb = await num.boundingBox()
+      const pb = await head.getByRole('button', { name: 'Previous week' }).boundingBox()
+      if (text !== `Week ${isoWeekNum(todayIso)}`) fail(`week number "${text}", wanted "Week ${isoWeekNum(todayIso)}"`)
+      else if (!(tb.x + tb.width <= nb.x + 1 && nb.x + nb.width <= pb.x + 1)) fail('week number is not between the title and ‹')
+      else console.log(`ok: Show week number → "${text}" between the title and ‹`)
+      await radio('Month').click()
+      const rows = await week.locator('.month-week-num').count()
+      if (rows !== 6 || (await num.count())) fail(`Month: ${rows} week-number cells, header number shown: ${await num.count()}`)
+      else console.log('ok: Month shows a week-number column (6 rows) instead')
+      await page.getByRole('button', { name: 'Settings', exact: true }).click()
+      await box.uncheck()
+      await key(page, 'w')
+      await week.waitFor({ timeout: 3000 })
+      await radio('Week').click()
+      if (await num.count()) fail('week number still shown after unchecking')
+    }
+
+    // Edge-drag: a strip card dragged through the middle and held 0.8 s at the board's right edge pages to the next week; dropped
+    // on that week's Monday. (Late in the week this week may have no open strip card: page on.)
+    {
+      await head.getByRole('button', { name: 'This week', exact: true }).click()
+      const stripCards = week.locator('section.week-col:not(.is-past) .week-strip').locator('li.week-card, li.week-in-today')
+      for (let i = 0; i < 3 && !(await stripCards.count()); i++) await head.getByRole('button', { name: 'Next week' }).click()
+      const card = stripCards.first()
+      const t = (await card.locator('.week-card-title, .week-in-today-title').innerText()).trim()
+      const startMon = await week.locator('section.week-col').first().locator('.cal-day').getAttribute('data-grid-date')
+      const board = await week.locator('.week-board').boundingBox()
+      const c = await card.boundingBox()
+      await page.mouse.move(c.x + c.width / 2, c.y + c.height / 2)
+      await page.mouse.down()
+      // Through the board's middle first: paging arms only once the drag has left the band (the
+      // card may sit in Sunday's column, inside the right band).
+      await page.mouse.move(board.x + board.width / 2, board.y + board.height / 2, { steps: 8 })
+      await page.mouse.move(board.x + board.width - 12, board.y + board.height / 2, { steps: 8 })
+      const band = await week.locator('.cal-edge.is-next').count()
+      await page.waitForTimeout(800)
+      const mon = week.locator('section.week-col').first()
+      const monDate = await mon.locator('.cal-day').getAttribute('data-grid-date')
+      const s = await strip(mon).boundingBox()
+      await page.mouse.move(s.x + s.width / 2, s.y + s.height / 2, { steps: 12 })
+      await page.mouse.up()
+      await strip(mon).locator('li', { hasText: t }).waitFor({ timeout: 3000 }).catch(() => {})
+      const landed = await strip(mon).locator('li', { hasText: t }).count()
+      const shownMon = await week.locator('section.week-col').first().locator('.cal-day').getAttribute('data-grid-date')
+      if (!band) fail('no accent band at the right edge while held there')
+      else if (monDate !== plus(startMon, 7)) fail(`edge hold showed the week of ${monDate}, wanted ${plus(startMon, 7)}`)
+      else if (!landed) fail(`"${t}" is not on ${monDate} after the edge-drag`)
+      else if (shownMon !== monDate) fail(`after the drop the view went back to the week of ${shownMon}`)
+      else console.log(`ok: edge-drag: "${t}" held at the right edge paged to the week of ${monDate} and dropped on its Monday`)
+      await head.getByRole('button', { name: 'This week', exact: true }).click()
+    }
   }
 
   // --- Progress (key p): heatmap and "This week" ---

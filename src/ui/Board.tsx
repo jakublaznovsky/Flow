@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { boardColumns, searchCards, type Card as CardData, type ColumnId } from '../model/board'
 import { addInboxItem, parkTask, promoteInboxItem } from '../model/inbox'
 import { addDays } from '../model/dates'
+import type { CalendarView } from '../model/period'
 import { scheduleTask } from '../model/schedule'
 import type { Change, FlowData } from '../model/types'
 import { addDecision, createProject, updateProject } from '../model/projects'
@@ -34,13 +35,15 @@ import Sidebar, { type View } from './Sidebar'
 import type { Settings } from './settings'
 import { useFlow } from './useFlow'
 import { useFocus } from './useFocus'
+import { useStoredChoice } from './useStoredChoice'
 import { useStoredFlag } from './useStoredFlag'
 import './theme.css'
 import QuietBoundary from './QuietBoundary'
 import './board.css'
 
-// The Week calendar is its own chunk (loaded the first time the Week view opens).
+// The Calendar (Day/Week/Month) is its own chunk (loaded the first time the Calendar opens).
 const WeekView = lazy(() => import('./WeekView'))
+const CALENDAR_VIEWS: readonly CalendarView[] = ['day', 'week', 'month']
 
 /** Handle for host shells (Tauri) to push changes into the board. Returns an optional cleanup. */
 export interface BoardApi { apply: ReturnType<typeof useFlow>['apply']; today: () => string }
@@ -251,6 +254,8 @@ export default function Board({ store, settings, now, onReady, ai, shortcut, dic
   const columns = useHiddenColumns(settings)
   const [doneOpen, toggleDone] = useStoredFlag(settings, 'doneBarOpen', true)
   const [trayOpen, toggleTray] = useStoredFlag(settings, 'weekTrayOpen', true)
+  const [calendarView, setCalendarView] = useStoredChoice(settings, 'calendarView', CALENDAR_VIEWS, 'week')
+  const [showWeekNumber, toggleWeekNumber] = useStoredFlag(settings, 'showWeekNumber', false)
   const todoVisible = !columns.hidden.includes('todo')
   const aiClient = useMemo(() => (aiSettings.apiKey ? (ai ?? createAiClient)(aiSettings.apiKey) : null), [ai, aiSettings.apiKey])
   const [aiRun, setAiRun] = useState<{ id: number; kind: AiKind; prompt: string } | null>(null)
@@ -288,7 +293,7 @@ export default function Board({ store, settings, now, onReady, ai, shortcut, dic
     return () => window.removeEventListener('keydown', onKey)
   }, [setView, todoVisible])
 
-  // The top bar's left slot: the project header on the Board, the week header on Week.
+  // The top bar's left slot: the project header on the Board, the calendar header on Calendar.
   const [headerSlot, setHeaderSlot] = useState<HTMLDivElement | null>(null)
 
   if (!data) return <div className="app loading"><span className="brand-name">Flow</span></div>
@@ -399,8 +404,8 @@ export default function Board({ store, settings, now, onReady, ai, shortcut, dic
               onToggleDone={toggleDone}
             />
           ) : view === 'week' ? (
-            <QuietBoundary onError={(e) => void logIssue(store, 'week view', `could not be shown: ${e instanceof Error ? e.message : String(e)}`)}>
-              <Suspense fallback={null}><WeekView flow={flow} trayOpen={trayOpen} onToggleTray={toggleTray} headerSlot={headerSlot} now={clock} /></Suspense>
+            <QuietBoundary onError={(e) => void logIssue(store, 'calendar view', `could not be shown: ${e instanceof Error ? e.message : String(e)}`)}>
+              <Suspense fallback={null}><WeekView flow={flow} view={calendarView} onView={setCalendarView} showWeekNumber={showWeekNumber} trayOpen={trayOpen} onToggleTray={toggleTray} headerSlot={headerSlot} now={clock} /></Suspense>
             </QuietBoundary>
           ) : view === 'notes' ? (
             <NotesView data={data} apply={apply} initial={filter} />
@@ -409,7 +414,8 @@ export default function Board({ store, settings, now, onReady, ai, shortcut, dic
           ) : view === 'settings' ? (
             <SettingsPanel hasKey={!!aiSettings.apiKey} model={aiSettings.model}
               onSaveKey={aiSettings.saveKey} onRemoveKey={aiSettings.removeKey} onModel={aiSettings.setModel}
-              hiddenColumns={columns.hidden} onColumnVisible={columns.setVisible} shortcut={shortcut} />
+              hiddenColumns={columns.hidden} onColumnVisible={columns.setVisible} shortcut={shortcut}
+              showWeekNumber={showWeekNumber} onShowWeekNumber={(on) => { if (on !== showWeekNumber) toggleWeekNumber() }} />
           ) : (
             <ProgressView data={data} today={today} apply={apply} aiSlot={aiActions(true)} />
           )}

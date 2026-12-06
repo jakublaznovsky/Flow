@@ -14,14 +14,19 @@ interface Props {
   onColumnVisible?: (id: ColumnId, visible: boolean) => void
   /** Quick-capture shortcut state (Tauri only); no line when omitted. */
   shortcut?: ShortcutStatus
+  /** Whether the Calendar shows ISO week numbers (local setting `showWeekNumber`). */
+  showWeekNumber?: boolean
+  onShowWeekNumber?: (on: boolean) => void
 }
 
 /**
  * Settings view: the owner's Claude API key and model (the key is never shown again once saved),
- * which board columns are shown, and whether the quick-capture shortcut is available.
+ * which board columns are shown, whether the Calendar shows week numbers, whether the
+ * quick-capture shortcut is available, and the app version.
  */
 export default function SettingsPanel({
   hasKey, model, onSaveKey, onRemoveKey, onModel, hiddenColumns = [], onColumnVisible, shortcut,
+  showWeekNumber = false, onShowWeekNumber,
 }: Props) {
   const [draft, setDraft] = useState('')
   // Only the four columns count for "one stays visible"; the Done bar can always be turned off.
@@ -81,6 +86,11 @@ export default function SettingsPanel({
             )
           })}
         </fieldset>
+        <h3 className="settings-section">Calendar</h3>
+        <label className="settings-check settings-week-number">
+          <input type="checkbox" checked={showWeekNumber} onChange={(e) => onShowWeekNumber?.(e.target.checked)} />
+          Show week number
+        </label>
         {shortcut && (
           <p className="settings-status settings-shortcut">
             {shortcut.ok
@@ -88,6 +98,7 @@ export default function SettingsPanel({
               : "Quick capture shortcut isn't available — another app may be using it."}
           </p>
         )}
+        <p className="settings-version">{`Flow ${__APP_VERSION__}`}</p>
       </div>
     </section>
   )

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  blockLabel, clickBlock, createItem, dropItem, dropTask, moveBlock, nudgeBlock, placeTask, resizeBlock, spanBlock, stripDropBlock,
+  blockLabel, clickBlock, createItem, dropDragged, dropItem, dropOnDay, dropTask, moveBlock, nudgeBlock, placeTask, resizeBlock, spanBlock, stripDropBlock,
 } from './calendarDrop'
 import { emptyFlow, type CalendarItem, type FlowData, type Task } from '../model/types'
 
@@ -41,7 +41,8 @@ describe('block math', () => {
   it('a click gives a 1-hour block in the 15-minute slot clicked, shifted up near midnight', () => {
     expect(clickBlock(9 * 60 + 10)).toEqual({ start: 540, end: 600 })
     expect(clickBlock(23 * 60 + 40)).toEqual({ start: 1380, end: 1440 })
-    expect(clickBlock(6 * 60)).toEqual({ start: 420, end: 480 })
+    expect(clickBlock(6 * 60)).toEqual({ start: 360, end: 420 })
+    expect(clickBlock(-10)).toEqual({ start: 0, end: 60 })
   })
 
   it('a drag spans the slots it covers, in either direction, at least 15 minutes, inside the grid', () => {
@@ -49,21 +50,24 @@ describe('block math', () => {
     expect(spanBlock(10 * 60 + 20, 9 * 60 + 5)).toEqual({ start: 540, end: 630 })
     expect(spanBlock(600, 600)).toEqual({ start: 600, end: 615 })
     expect(spanBlock(1430, 1500)).toEqual({ start: 1425, end: 1440 })
-    expect(spanBlock(300, 450)).toEqual({ start: 420, end: 450 })
+    expect(spanBlock(300, 450)).toEqual({ start: 300, end: 450 })
+    expect(spanBlock(-30, 20)).toEqual({ start: 0, end: 30 })
   })
 
   it('a strip drop gives a 1-hour block from the 15-minute slot under the pointer, shifted up before 24:00', () => {
     expect(stripDropBlock(14 * 60 + 5)).toEqual({ start: 840, end: 900 })
     expect(stripDropBlock(14 * 60 + 14)).toEqual({ start: 840, end: 900 })
-    expect(stripDropBlock(6 * 60)).toEqual({ start: 420, end: 480 })
+    expect(stripDropBlock(6 * 60)).toEqual({ start: 360, end: 420 })
+    expect(stripDropBlock(-5)).toEqual({ start: 0, end: 60 })
     expect(stripDropBlock(23 * 60 + 30)).toEqual({ start: 1380, end: 1440 })
   })
 
-  it('moving keeps the length, snaps and clamps to 07:00–24:00', () => {
+  it('moving keeps the length, snaps and clamps to 00:00–24:00', () => {
     const b = { start: 600, end: 690 }
     expect(moveBlock(b, 13 * 60 + 7)).toEqual({ start: 780, end: 870 })
     expect(moveBlock(b, 23 * 60)).toEqual({ start: 1350, end: 1440 })
-    expect(moveBlock(b, 5 * 60)).toEqual({ start: 420, end: 510 })
+    expect(moveBlock(b, 5 * 60)).toEqual({ start: 300, end: 390 })
+    expect(moveBlock(b, -40)).toEqual({ start: 0, end: 90 })
   })
 
   it('resizing moves one edge, snapped, keeping at least 15 minutes and inside the grid', () => {
@@ -73,7 +77,8 @@ describe('block math', () => {
     expect(resizeBlock(b, 'bottom', 1500)).toEqual({ start: 600, end: 1440 })
     expect(resizeBlock(b, 'top', 9 * 60 + 24)).toEqual({ start: 570, end: 660 })
     expect(resizeBlock(b, 'top', 700)).toEqual({ start: 645, end: 660 })
-    expect(resizeBlock(b, 'top', 100)).toEqual({ start: 420, end: 660 })
+    expect(resizeBlock(b, 'top', 100)).toEqual({ start: 105, end: 660 })
+    expect(resizeBlock(b, 'top', -50)).toEqual({ start: 0, end: 660 })
   })
 
   it('keyboard nudges: Alt+arrows move 15 minutes, with Shift the end changes', () => {
@@ -82,7 +87,8 @@ describe('block math', () => {
     expect(nudgeBlock(b, 'down', false)).toEqual({ start: 615, end: 675 })
     expect(nudgeBlock(b, 'up', true)).toEqual({ start: 600, end: 645 })
     expect(nudgeBlock(b, 'down', true)).toEqual({ start: 600, end: 675 })
-    expect(nudgeBlock({ start: 420, end: 480 }, 'up', false)).toEqual({ start: 420, end: 480 })
+    expect(nudgeBlock({ start: 420, end: 480 }, 'up', false)).toEqual({ start: 405, end: 465 })
+    expect(nudgeBlock({ start: 0, end: 60 }, 'up', false)).toEqual({ start: 0, end: 60 })
     expect(nudgeBlock({ start: 1380, end: 1440 }, 'down', false)).toEqual({ start: 1380, end: 1440 })
     expect(nudgeBlock({ start: 600, end: 615 }, 'up', true)).toEqual({ start: 600, end: 615 })
     expect(nudgeBlock({ start: 600, end: 1440 }, 'down', true)).toEqual({ start: 600, end: 1440 })
@@ -222,5 +228,110 @@ describe('week-only items', () => {
     const c = createItem(sample(), '  Dentist ', '2026-11-10', { start: 540, end: 600 })
     expect(c.data.calendar['2026-W46'].items.at(-1)).toMatchObject({ title: 'Dentist', date: '2026-11-10', time: '09:00-10:00' })
     expect(createItem(sample(), '   ', '2026-11-10', { start: 540, end: 600 }).changed).toEqual([])
+  })
+})
+
+describe('dropOnDay (a Month cell)', () => {
+  it('a future day schedules a task and removes its time', () => {
+    const c = dropOnDay(sample(), { kind: 'card', ref: 'a/t1' }, '2026-11-14', T)
+    expect(t(c.data, 't1')).toMatchObject({ status: 'todo', scheduled: '2026-11-14' })
+    expect(t(c.data, 't1').time).toBeUndefined()
+    expect(c.changed).toEqual(['projects/a.md'])
+  })
+
+  it('a past day completes the task that day', () => {
+    const c = dropOnDay(sample(), { kind: 'card', ref: 'a/t4' }, '2026-11-09', T)
+    expect(t(c.data, 't4')).toMatchObject({ status: 'done', done: '2026-11-09' })
+    expect(c.data.days['2026-11-09'].done.map((e) => e.ref)).toEqual(['a/t4'])
+  })
+
+  it('today moves the task to Today without its time; a done entry reopens on a future day', () => {
+    const today = dropOnDay(sample(), { kind: 'card', ref: 'a/t1' }, T, T)
+    expect(t(today.data, 't1')).toMatchObject({ status: 'today' })
+    expect(t(today.data, 't1').time).toBeUndefined()
+    const done = dropOnDay(sample(), { kind: 'done', ref: 'a/t5' }, '2026-11-14', T)
+    expect(t(done.data, 't5')).toMatchObject({ status: 'todo', scheduled: '2026-11-14' })
+    expect(done.data.days['2026-11-10'].done).toEqual([])
+  })
+
+  it('an item keeps its time and moves files across weeks (2026-12-31 → 2027-01-04)', () => {
+    const d = deepFreeze({
+      ...sample(),
+      calendar: { '2026-W53': { week: '2026-W53', body: '', extra: {}, items: [item('n1', 'Party', '2026-12-31', '20:00-23:00')] } },
+    })
+    const c = dropOnDay(d, { kind: 'item', id: 'n1' }, '2027-01-04', T)
+    expect(c.data.calendar['2026-W53'].items).toEqual([])
+    expect(c.data.calendar['2027-W01'].items[0]).toMatchObject({ id: 'n1', date: '2027-01-04', time: '20:00-23:00' })
+    expect(c.changed.sort()).toEqual(['calendar/2026-W53.md', 'calendar/2027-W01.md'])
+  })
+
+  it('an item on its own day, or an unknown one: no change', () => {
+    expect(dropOnDay(sample(), { kind: 'item', id: 'c1' }, '2026-11-12', T).changed).toEqual([])
+    expect(dropOnDay(sample(), { kind: 'item', id: 'zz' }, '2026-11-13', T).changed).toEqual([])
+  })
+
+  it('a timed task dropped on its own day keeps its time (no change)', () => {
+    const d = sample()
+    const c = dropOnDay(d, { kind: 'card', ref: 'a/t1' }, '2026-11-13', T)
+    expect(c.changed).toEqual([])
+    expect(c.data).toBe(d)
+    expect(t(c.data, 't1').time).toBe('10:00-11:00')
+  })
+
+  it("a timed In Today task dropped on today's cell keeps its time (no change)", () => {
+    const d = sample()
+    const c = dropOnDay(d, { kind: 'today', ref: 'a/t3' }, T, T)
+    expect(c.changed).toEqual([])
+    expect(t(c.data, 't3')).toMatchObject({ status: 'today', time: '09:00-10:00' })
+  })
+
+  it('a done entry dropped on its own done day: no change', () => {
+    const d = sample()
+    expect(dropOnDay(d, { kind: 'done', ref: 'a/t5' }, '2026-11-10', T).changed).toEqual([])
+  })
+
+  it('no change when a file to write is skipped', () => {
+    const task = skip(sample(), 'projects/a.md')
+    const c = dropOnDay(task, { kind: 'card', ref: 'a/t1' }, '2026-11-14', T)
+    expect(c.changed).toEqual([])
+    expect(c.data).toBe(task)
+    const cal = skip(sample(), 'calendar/2026-W47.md')
+    const i = dropOnDay(cal, { kind: 'item', id: 'c1' }, '2026-11-16', T)
+    expect(i.changed).toEqual([])
+    expect(i.data).toBe(cal)
+  })
+})
+
+describe('dropDragged (any dnd-kit drag on a Week/Month target)', () => {
+  it('a task on the Unscheduled tray: back to To do without a date', () => {
+    const c = dropDragged(sample(), { kind: 'card', ref: 'a/t1' }, { kind: 'unscheduled' }, T)
+    expect(t(c.data, 't1').scheduled).toBeUndefined()
+    expect(t(c.data, 't1').time).toBeUndefined()
+  })
+
+  it('an item on the tray (or a grid) is a no-op; on a day it moves keeping its time', () => {
+    const d = sample()
+    const tray = dropDragged(d, { kind: 'item', id: 'c1' }, { kind: 'unscheduled' }, T)
+    expect(tray.changed).toEqual([])
+    expect(tray.data).toBe(d)
+    expect(dropDragged(d, { kind: 'item', id: 'c1' }, { kind: 'grid', date: '2026-11-13', block: { start: 600, end: 660 } }, T).changed).toEqual([])
+    const day = dropDragged(d, { kind: 'item', id: 'c1' }, { kind: 'strip', date: '2026-11-13' }, T)
+    expect(day.data.calendar['2026-W46'].items[0]).toMatchObject({ date: '2026-11-13', time: '18:00-19:30' })
+  })
+
+  it('same day: a Month cell keeps the time, a Week strip still removes it', () => {
+    const month = dropDragged(sample(), { kind: 'card', ref: 'a/t1' }, { kind: 'strip', date: '2026-11-13' }, T, { month: true })
+    expect(month.changed).toEqual([])
+    expect(t(month.data, 't1').time).toBe('10:00-11:00')
+    const week = dropDragged(sample(), { kind: 'card', ref: 'a/t1' }, { kind: 'strip', date: '2026-11-13' }, T)
+    expect(t(week.data, 't1')).toMatchObject({ scheduled: '2026-11-13' })
+    expect(t(week.data, 't1').time).toBeUndefined()
+  })
+
+  it('a task on a day cell (strip target) follows the strip rules; on a grid it gets the time', () => {
+    const strip = dropDragged(sample(), { kind: 'card', ref: 'a/t1' }, { kind: 'strip', date: '2026-11-14' }, T)
+    expect(t(strip.data, 't1').time).toBeUndefined()
+    const grid = dropDragged(sample(), { kind: 'today', ref: 'a/t3' }, { kind: 'grid', date: '2026-11-14', block: { start: 600, end: 660 } }, T)
+    expect(t(grid.data, 't3')).toMatchObject({ status: 'todo', scheduled: '2026-11-14', time: '10:00-11:00' })
   })
 })
