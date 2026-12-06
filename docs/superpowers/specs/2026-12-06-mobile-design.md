@@ -147,3 +147,16 @@ plain text list for support.
 4. **A merged document that fails to parse** shows its last good version from a per-path cache of
    the last text that parsed (sync spec §13.5).
 5. **Storage** is native files via Capacitor Filesystem, not WebView IndexedDB (§4).
+
+## 13. Store identity (owner's answers, 2026-12-06)
+
+- Store name: **Flow Planner** (App Store and Google Play); the app's in-app name stays "Flow".
+- Developer accounts: personal (the owner's own name as the seller/developer).
+- Main market: the United States; English UI as today.
+- App / bundle id: `com.jakublaznovsky.flowplanner` (designer's call: the owner has no domain;
+  reverse-DNS ids do not require owning one, and the owner's unique handle avoids a clash on Google
+  Play; it can never change after the first release).
+- Privacy policy: written as part of this project (`docs/privacy-policy.md`, plain English, US
+  audience; covers what sync sends to the Cloudflare server, that nothing is sold or used for ads,
+  no analytics, how to delete data) and served by the sync Worker at `/privacy` (the GitHub repo is
+  private, so GitHub Pages is not used). Store "App Privacy" / "Data safety" answers follow it.

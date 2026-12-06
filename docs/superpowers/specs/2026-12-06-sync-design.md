@@ -133,6 +133,7 @@ The sync module is loaded lazily only when sync is on.
 - Implementation choice left to the builder: `automerge-repo` with custom network/storage
   adapters for the DO, or the plain Automerge sync protocol (`generateSyncMessage` /
   `receiveSyncMessage`) per document. Either must keep the server free of Flow-specific logic.
+- The Worker also serves the privacy policy at `/privacy` (see the mobile spec §13).
 - Deploy with Wrangler from `server/` in this repo, via a GitHub Actions workflow using a
   Cloudflare API token stored as a repository secret (never in the repo). The Worker URL is baked
   into the app build as configuration.
