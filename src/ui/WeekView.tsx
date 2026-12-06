@@ -34,16 +34,17 @@ type Flow = ReturnType<typeof useFlow>
  * - today's column → straight to Today (a done task is reopened);
  * - a past day → done that day (`completeOn`; a task done elsewhere is re-dated);
  * - `unscheduled` → an undated To do task.
- * On a day's strip or a Month cell the task has no time; on its grid it gets the target's block.
+ * On a day's strip the task has no time; on its grid it gets the target's block. A Month cell
+ * (`month`) acts as a strip, except that a task dropped on its own day keeps its time (no change).
  * A week-only item moves only to another day (keeping its time); elsewhere nothing changes.
  */
 export function handleWeekDrop(
   args: { cardKey: string; drag?: undefined; target: WeekTarget } | { cardKey?: undefined; drag: Dragged; target: WeekTarget },
-  ctx: { flow: Flow; today: ISODate },
+  ctx: { flow: Flow; today: ISODate; month?: boolean },
 ): void {
-  const { flow, today } = ctx
+  const { flow, today, month } = ctx
   const drag: Dragged = args.drag ?? { kind: 'card', ref: args.cardKey }
-  if (flow.data) flow.apply((d) => dropDragged(d, drag, args.target, today))
+  if (flow.data) flow.apply((d) => dropDragged(d, drag, args.target, today, { month }))
 }
 
 const VIEWS: readonly CalendarView[] = ['day', 'week', 'month']
@@ -336,7 +337,7 @@ export default function WeekView({
     setDndOver(null)
     const drag: Dragged = (e.active.data.current as DragItem | undefined) ?? { kind: 'card', ref: String(e.active.id) }
     const target = dndTarget(e)
-    if (target) handleWeekDrop({ drag, target }, { flow, today })
+    if (target) handleWeekDrop({ drag, target }, { flow, today, month: view === 'month' })
   }
   const onDragCancel = () => { setDragging(null); setDndOver(null) }
 

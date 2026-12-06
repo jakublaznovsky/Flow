@@ -154,6 +154,19 @@ describe('handleWeekDrop', () => {
     expect(store.files[`days/${T}.md`]).toContain('flow-app/t2')
   })
 
+  it('a Month cell drop on the task\'s own day keeps its time and writes nothing; a Week strip drop removes it', async () => {
+    const files = seed()
+    files['projects/learn-spanish.md'] = project('Learn Spanish', '#30a46c', task('t1', 'Buy a book', 'todo', '    scheduled: 2026-11-07\n    time: "09:00-10:00"\n'))
+    const { store, writes, ctx } = await harness(files)
+    act(() => handleWeekDrop({ drag: { kind: 'card', ref: 'learn-spanish/t1' }, target: { kind: 'strip', date: '2026-11-07' } }, { ...ctx(), month: true }))
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
+    expect(writes['projects/learn-spanish.md'] ?? 0).toBe(0)
+    expect(taskOf(store, 'projects/learn-spanish.md', 't1')).toContain('time: "09:00-10:00"')
+    act(() => handleWeekDrop({ cardKey: 'learn-spanish/t1', target: { kind: 'strip', date: '2026-11-07' } }, ctx()))
+    await waitFor(() => expect(taskOf(store, 'projects/learn-spanish.md', 't1')).not.toContain('time'))
+    expect(taskOf(store, 'projects/learn-spanish.md', 't1')).toContain('scheduled: 2026-11-07')
+  })
+
   it('Unscheduled clears the date', async () => {
     const { store, ctx } = await harness()
     act(() => handleWeekDrop({ cardKey: 'flow-app/t2', target: { kind: 'unscheduled' } }, ctx()))

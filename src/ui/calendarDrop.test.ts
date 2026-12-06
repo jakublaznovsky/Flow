@@ -270,6 +270,26 @@ describe('dropOnDay (a Month cell)', () => {
     expect(dropOnDay(sample(), { kind: 'item', id: 'zz' }, '2026-11-13', T).changed).toEqual([])
   })
 
+  it('a timed task dropped on its own day keeps its time (no change)', () => {
+    const d = sample()
+    const c = dropOnDay(d, { kind: 'card', ref: 'a/t1' }, '2026-11-13', T)
+    expect(c.changed).toEqual([])
+    expect(c.data).toBe(d)
+    expect(t(c.data, 't1').time).toBe('10:00-11:00')
+  })
+
+  it("a timed In Today task dropped on today's cell keeps its time (no change)", () => {
+    const d = sample()
+    const c = dropOnDay(d, { kind: 'today', ref: 'a/t3' }, T, T)
+    expect(c.changed).toEqual([])
+    expect(t(c.data, 't3')).toMatchObject({ status: 'today', time: '09:00-10:00' })
+  })
+
+  it('a done entry dropped on its own done day: no change', () => {
+    const d = sample()
+    expect(dropOnDay(d, { kind: 'done', ref: 'a/t5' }, '2026-11-10', T).changed).toEqual([])
+  })
+
   it('no change when a file to write is skipped', () => {
     const task = skip(sample(), 'projects/a.md')
     const c = dropOnDay(task, { kind: 'card', ref: 'a/t1' }, '2026-11-14', T)
@@ -297,6 +317,15 @@ describe('dropDragged (any dnd-kit drag on a Week/Month target)', () => {
     expect(dropDragged(d, { kind: 'item', id: 'c1' }, { kind: 'grid', date: '2026-11-13', block: { start: 600, end: 660 } }, T).changed).toEqual([])
     const day = dropDragged(d, { kind: 'item', id: 'c1' }, { kind: 'strip', date: '2026-11-13' }, T)
     expect(day.data.calendar['2026-W46'].items[0]).toMatchObject({ date: '2026-11-13', time: '18:00-19:30' })
+  })
+
+  it('same day: a Month cell keeps the time, a Week strip still removes it', () => {
+    const month = dropDragged(sample(), { kind: 'card', ref: 'a/t1' }, { kind: 'strip', date: '2026-11-13' }, T, { month: true })
+    expect(month.changed).toEqual([])
+    expect(t(month.data, 't1').time).toBe('10:00-11:00')
+    const week = dropDragged(sample(), { kind: 'card', ref: 'a/t1' }, { kind: 'strip', date: '2026-11-13' }, T)
+    expect(t(week.data, 't1')).toMatchObject({ scheduled: '2026-11-13' })
+    expect(t(week.data, 't1').time).toBeUndefined()
   })
 
   it('a task on a day cell (strip target) follows the strip rules; on a grid it gets the time', () => {

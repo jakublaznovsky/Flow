@@ -135,22 +135,33 @@ export function createItem(d: FlowData, title: string, date: ISODate, block: Tim
 /** What a dnd-kit drag carries into a drop: a task (strip/drawer card, In Today, done) or a week-only item. */
 export type Dragged = { kind: 'card' | 'today' | 'done'; ref: string } | { kind: 'item'; id: string }
 
+/** The calendar day a task shows on: its planned day (To do), today (Today) or its done day. */
+function taskDay(d: FlowData, ref: string, today: ISODate): ISODate | undefined {
+  const task = findTask(d, ref)?.task
+  if (!task) return undefined
+  return task.status === 'today' ? today : task.status === 'done' ? task.done : task.scheduled
+}
+
 /**
- * Something dropped on a Month day cell, as one Change. A task follows the strip rules (`dropTask`
- * with a strip target: future → planned, today → Today, past → done that day; its time is removed);
- * a week-only item moves to `date` keeping its time (another ISO week moves it to that file).
- * No change when a file it would write is skipped.
+ * Something dropped on a Month day cell, as one Change. A task dropped on another day follows the
+ * strip rules (`dropTask` with a strip target: future → planned, today → Today, past → done that
+ * day; the day change removes its time); on its own day nothing changes (its time, never shown in
+ * Month, is kept). A week-only item moves to `date` keeping its time (another ISO week moves it to
+ * that file). No change when a file it would write is skipped.
  */
 export function dropOnDay(d: FlowData, drag: Dragged, date: ISODate, today: ISODate): Change {
   if (drag.kind === 'item') return updateCalendarItem(d, drag.id, { date })
+  if (taskDay(d, drag.ref, today) === date) return none(d)
   return dropTask(d, drag.ref, { kind: 'strip', date }, today)
 }
 
 /**
- * A dnd-kit drag dropped on a Week/Month target. Tasks follow `dropTask`; a week-only item lands only
- * on a day (`dropOnDay`): on the Unscheduled tray or a grid it changes nothing.
+ * A dnd-kit drag dropped on a Week/Month target. A `strip` target is a Month cell when `month` is
+ * set (`dropOnDay`: same day keeps the time), else a Week strip (`dropTask`: always untimed). A
+ * week-only item lands only on a day: on the Unscheduled tray or a grid it changes nothing.
  */
-export function dropDragged(d: FlowData, drag: Dragged, target: WeekTarget, today: ISODate): Change {
+export function dropDragged(d: FlowData, drag: Dragged, target: WeekTarget, today: ISODate, opts: { month?: boolean } = {}): Change {
   if (drag.kind === 'item') return target.kind === 'strip' ? dropOnDay(d, drag, target.date, today) : none(d)
-  return target.kind === 'strip' ? dropOnDay(d, drag, target.date, today) : dropTask(d, drag.ref, target, today)
+  if (target.kind === 'strip' && opts.month) return dropOnDay(d, drag, target.date, today)
+  return dropTask(d, drag.ref, target, today)
 }
