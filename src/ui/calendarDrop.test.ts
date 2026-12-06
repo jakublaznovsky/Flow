@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  blockLabel, clickBlock, createItem, dropItem, dropTask, moveBlock, nudgeBlock, placeTask, resizeBlock, spanBlock, stripDropBlock,
+  blockLabel, clickBlock, createItem, dropDragged, dropItem, dropOnDay, dropTask, moveBlock, nudgeBlock, placeTask, resizeBlock, spanBlock, stripDropBlock,
 } from './calendarDrop'
 import { emptyFlow, type CalendarItem, type FlowData, type Task } from '../model/types'
 
@@ -228,5 +228,81 @@ describe('week-only items', () => {
     const c = createItem(sample(), '  Dentist ', '2026-11-10', { start: 540, end: 600 })
     expect(c.data.calendar['2026-W46'].items.at(-1)).toMatchObject({ title: 'Dentist', date: '2026-11-10', time: '09:00-10:00' })
     expect(createItem(sample(), '   ', '2026-11-10', { start: 540, end: 600 }).changed).toEqual([])
+  })
+})
+
+describe('dropOnDay (a Month cell)', () => {
+  it('a future day schedules a task and removes its time', () => {
+    const c = dropOnDay(sample(), { kind: 'card', ref: 'a/t1' }, '2026-11-14', T)
+    expect(t(c.data, 't1')).toMatchObject({ status: 'todo', scheduled: '2026-11-14' })
+    expect(t(c.data, 't1').time).toBeUndefined()
+    expect(c.changed).toEqual(['projects/a.md'])
+  })
+
+  it('a past day completes the task that day', () => {
+    const c = dropOnDay(sample(), { kind: 'card', ref: 'a/t4' }, '2026-11-09', T)
+    expect(t(c.data, 't4')).toMatchObject({ status: 'done', done: '2026-11-09' })
+    expect(c.data.days['2026-11-09'].done.map((e) => e.ref)).toEqual(['a/t4'])
+  })
+
+  it('today moves the task to Today without its time; a done entry reopens on a future day', () => {
+    const today = dropOnDay(sample(), { kind: 'card', ref: 'a/t1' }, T, T)
+    expect(t(today.data, 't1')).toMatchObject({ status: 'today' })
+    expect(t(today.data, 't1').time).toBeUndefined()
+    const done = dropOnDay(sample(), { kind: 'done', ref: 'a/t5' }, '2026-11-14', T)
+    expect(t(done.data, 't5')).toMatchObject({ status: 'todo', scheduled: '2026-11-14' })
+    expect(done.data.days['2026-11-10'].done).toEqual([])
+  })
+
+  it('an item keeps its time and moves files across weeks (2026-12-31 → 2027-01-04)', () => {
+    const d = deepFreeze({
+      ...sample(),
+      calendar: { '2026-W53': { week: '2026-W53', body: '', extra: {}, items: [item('n1', 'Party', '2026-12-31', '20:00-23:00')] } },
+    })
+    const c = dropOnDay(d, { kind: 'item', id: 'n1' }, '2027-01-04', T)
+    expect(c.data.calendar['2026-W53'].items).toEqual([])
+    expect(c.data.calendar['2027-W01'].items[0]).toMatchObject({ id: 'n1', date: '2027-01-04', time: '20:00-23:00' })
+    expect(c.changed.sort()).toEqual(['calendar/2026-W53.md', 'calendar/2027-W01.md'])
+  })
+
+  it('an item on its own day, or an unknown one: no change', () => {
+    expect(dropOnDay(sample(), { kind: 'item', id: 'c1' }, '2026-11-12', T).changed).toEqual([])
+    expect(dropOnDay(sample(), { kind: 'item', id: 'zz' }, '2026-11-13', T).changed).toEqual([])
+  })
+
+  it('no change when a file to write is skipped', () => {
+    const task = skip(sample(), 'projects/a.md')
+    const c = dropOnDay(task, { kind: 'card', ref: 'a/t1' }, '2026-11-14', T)
+    expect(c.changed).toEqual([])
+    expect(c.data).toBe(task)
+    const cal = skip(sample(), 'calendar/2026-W47.md')
+    const i = dropOnDay(cal, { kind: 'item', id: 'c1' }, '2026-11-16', T)
+    expect(i.changed).toEqual([])
+    expect(i.data).toBe(cal)
+  })
+})
+
+describe('dropDragged (any dnd-kit drag on a Week/Month target)', () => {
+  it('a task on the Unscheduled tray: back to To do without a date', () => {
+    const c = dropDragged(sample(), { kind: 'card', ref: 'a/t1' }, { kind: 'unscheduled' }, T)
+    expect(t(c.data, 't1').scheduled).toBeUndefined()
+    expect(t(c.data, 't1').time).toBeUndefined()
+  })
+
+  it('an item on the tray (or a grid) is a no-op; on a day it moves keeping its time', () => {
+    const d = sample()
+    const tray = dropDragged(d, { kind: 'item', id: 'c1' }, { kind: 'unscheduled' }, T)
+    expect(tray.changed).toEqual([])
+    expect(tray.data).toBe(d)
+    expect(dropDragged(d, { kind: 'item', id: 'c1' }, { kind: 'grid', date: '2026-11-13', block: { start: 600, end: 660 } }, T).changed).toEqual([])
+    const day = dropDragged(d, { kind: 'item', id: 'c1' }, { kind: 'strip', date: '2026-11-13' }, T)
+    expect(day.data.calendar['2026-W46'].items[0]).toMatchObject({ date: '2026-11-13', time: '18:00-19:30' })
+  })
+
+  it('a task on a day cell (strip target) follows the strip rules; on a grid it gets the time', () => {
+    const strip = dropDragged(sample(), { kind: 'card', ref: 'a/t1' }, { kind: 'strip', date: '2026-11-14' }, T)
+    expect(t(strip.data, 't1').time).toBeUndefined()
+    const grid = dropDragged(sample(), { kind: 'today', ref: 'a/t3' }, { kind: 'grid', date: '2026-11-14', block: { start: 600, end: 660 } }, T)
+    expect(t(grid.data, 't3')).toMatchObject({ status: 'todo', scheduled: '2026-11-14', time: '10:00-11:00' })
   })
 })

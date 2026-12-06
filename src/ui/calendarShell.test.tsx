@@ -78,7 +78,7 @@ describe('Calendar shell', () => {
     expect(title()).toBe('Sunday 6 Dec 2026')
   })
 
-  it('Month: title, centre "This month", month arrows; nothing else rendered yet', async () => {
+  it('Month: title, centre "This month", month arrows', async () => {
     const { user } = await open()
     await user.click(radio('Month'))
     expect(title()).toBe('December 2026')

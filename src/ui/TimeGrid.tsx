@@ -33,18 +33,20 @@ export function minutesAt(date: ISODate, clientY: number): number {
 }
 
 /**
- * What is under the pointer: a day's grid, a day's strip (header + untimed list) or the Unscheduled
- * drawer. Without hit testing (jsdom) the gesture stays on `fallback`'s grid.
+ * What is under the pointer: a day's grid, a day's strip (header + untimed list; a Month day cell
+ * counts as one) or the Unscheduled drawer. Without hit testing (jsdom) the gesture stays on `fallback`'s grid.
  */
 export type Hit = { kind: 'grid'; date: ISODate } | { kind: 'strip'; date: ISODate } | { kind: 'unscheduled' }
 
 export function hitAt(x: number, y: number, fallback?: ISODate): Hit | null {
   if (typeof document.elementsFromPoint !== 'function') return fallback ? { kind: 'grid', date: fallback } : null
   for (const el of document.elementsFromPoint(x, y)) {
-    const t = el.closest<HTMLElement>('[data-grid-date], [data-strip-date], [data-drop="unscheduled"]')
+    const t = el.closest<HTMLElement>('[data-grid-date], [data-strip-date], [data-month-date], [data-drop="unscheduled"]')
     if (!t) continue
     if (t.dataset.gridDate) return { kind: 'grid', date: t.dataset.gridDate }
     if (t.dataset.stripDate) return { kind: 'strip', date: t.dataset.stripDate }
+    // A Month day cell takes drops as a strip does (a day, no time).
+    if (t.dataset.monthDate) return { kind: 'strip', date: t.dataset.monthDate }
     return { kind: 'unscheduled' }
   }
   return null

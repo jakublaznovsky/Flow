@@ -16,9 +16,10 @@ import { findTask } from '../model/tasks'
 import { DEFAULT_SCROLL_MIN, GRID_START, minutesToY, parseTime, type TimeBlock } from '../model/timeblock'
 import type { CalendarItem, ISODate } from '../model/types'
 import { HOUR_PX, type BlockData } from './CalendarBlock'
-import { dropTask, stripDropBlock, weekdayName, type WeekTarget } from './calendarDrop'
+import { dropDragged, stripDropBlock, weekdayName, type Dragged, type WeekTarget } from './calendarDrop'
 import { OffscreenHints } from './offscreen'
 import MonthPicker from './MonthPicker'
+import MonthView, { MonthEntryFace } from './MonthView'
 import { DayGrid, hitAt, minutesAt, TimeAxis, useGridGestures, type Gestures, type Over } from './TimeGrid'
 import type { useFlow } from './useFlow'
 import { useEdgeScroll } from './edgeScroll'
@@ -27,16 +28,22 @@ import WeekStrip, { CardFace, DoneFace, InTodayFace, WeekCard, type DragItem } f
 type Flow = ReturnType<typeof useFlow>
 
 /**
- * A card dropped in the Week view (any task: To do, Today or done), applied once (`dropTask`):
+ * A dnd-kit drop in the calendar (a task: To do, Today or done, by `cardKey`; or a Month entry,
+ * `drag`), applied once (`dropDragged`):
  * - a future day → planned for it (a done task is reopened first; a Today task leaves Today);
  * - today's column → straight to Today (a done task is reopened);
  * - a past day → done that day (`completeOn`; a task done elsewhere is re-dated);
  * - `unscheduled` → an undated To do task.
- * On a day's strip the task has no time; on its grid it gets the target's block.
+ * On a day's strip or a Month cell the task has no time; on its grid it gets the target's block.
+ * A week-only item moves only to another day (keeping its time); elsewhere nothing changes.
  */
-export function handleWeekDrop(args: { cardKey: string; target: WeekTarget }, ctx: { flow: Flow; today: ISODate }): void {
+export function handleWeekDrop(
+  args: { cardKey: string; drag?: undefined; target: WeekTarget } | { cardKey?: undefined; drag: Dragged; target: WeekTarget },
+  ctx: { flow: Flow; today: ISODate },
+): void {
   const { flow, today } = ctx
-  if (flow.data) flow.apply((d) => dropTask(d, args.cardKey, args.target, today))
+  const drag: Dragged = args.drag ?? { kind: 'card', ref: args.cardKey }
+  if (flow.data) flow.apply((d) => dropDragged(d, drag, args.target, today))
 }
 
 const VIEWS: readonly CalendarView[] = ['day', 'week', 'month']
@@ -301,8 +308,7 @@ export default function WeekView({
   if (!data) return null
 
   const start = periodStart(view, today, offset)
-  // Month (Task 4) has its own grid; until then it shows only the header.
-  const plan = view === 'month' ? null : periodPlan(data, periodDates(view, start), filter, today)
+  const plan = periodPlan(data, periodDates(view, start), filter, today)
   // A done entry drags only while its task still exists in an active project and is done that day
   // (a stale snapshot, e.g. after an external edit, stays static).
   const movable = (ref: string, date: ISODate) => {
@@ -328,9 +334,9 @@ export default function WeekView({
   const onDragEnd = (e: DragEndEvent) => {
     setDragging(null)
     setDndOver(null)
-    const ref = (e.active.data.current as DragItem | undefined)?.ref ?? String(e.active.id)
+    const drag: Dragged = (e.active.data.current as DragItem | undefined) ?? { kind: 'card', ref: String(e.active.id) }
     const target = dndTarget(e)
-    if (target) handleWeekDrop({ cardKey: ref, target }, { flow, today })
+    if (target) handleWeekDrop({ drag, target }, { flow, today })
   }
   const onDragCancel = () => { setDragging(null); setDndOver(null) }
 
@@ -359,37 +365,49 @@ export default function WeekView({
   return (
     <section className={`week-view is-${view}${g.gesture ? ' is-gesture' : ''}`} aria-label="Calendar">
       {headerSlot ? createPortal(header, headerSlot) : header}
-      {plan && <DndContext sensors={sensors} autoScroll={false} onDragStart={onDragStart} onDragMove={onDragMove} onDragEnd={onDragEnd} onDragCancel={onDragCancel}>
+      <DndContext sensors={sensors} autoScroll={false} onDragStart={onDragStart} onDragMove={onDragMove} onDragEnd={onDragEnd} onDragCancel={onDragCancel}>
         <div className="week-board">
           <Tray cards={plan.unscheduled} open={trayOpen} onToggle={() => onToggleTray?.()} over={over?.kind === 'unscheduled'} />
-          <div className="week-cal" ref={scroller} style={{ '--hour-px': `${HOUR_PX}px` } as CSSProperties}>
-            <div className="week-cal-corner" aria-hidden="true" />
-            <TimeAxis />
-            {plan.days.map((day) => (
-              <DayColumn
-                key={day.date} day={day} today={today} items={itemsOn(data, day.date)} movable={movable}
-                over={over} g={g} incoming={incoming(day.date)} scroller={scroller}
-              />
-            ))}
-          </div>
+          {view === 'month' ? (
+            <MonthView
+              days={plan.days} month={start} today={today} itemsOn={(date) => itemsOn(data, date)} movable={movable}
+              showWeekNumber={showWeekNumber} onOpenDay={(date) => goTo('day', date)} over={over}
+            />
+          ) : (
+            <div className="week-cal" ref={scroller} style={{ '--hour-px': `${HOUR_PX}px` } as CSSProperties}>
+              <div className="week-cal-corner" aria-hidden="true" />
+              <TimeAxis />
+              {plan.days.map((day) => (
+                <DayColumn
+                  key={day.date} day={day} today={today} items={itemsOn(data, day.date)} movable={movable}
+                  over={over} g={g} incoming={incoming(day.date)} scroller={scroller}
+                />
+              ))}
+            </div>
+          )}
         </div>
         {/* Over a grid the drop ghost shows where it lands; the floating card would only cover it. */}
         <DragOverlay dropAnimation={null}>
-          {dndOver?.kind !== 'grid' && dragging?.kind === 'card' && (
+          {view === 'month' && dragging && (
+            <div className={`month-entry is-${dragging.kind === 'card' ? 'task' : dragging.kind} is-overlay`} style={{ '--project': dragging.color ?? 'var(--border-strong)' } as CSSProperties}>
+              <MonthEntryFace kind={dragging.kind === 'card' ? 'task' : dragging.kind} title={dragging.title} />
+            </div>
+          )}
+          {view !== 'month' && dndOver?.kind !== 'grid' && dragging?.kind === 'card' && (
             <div className="card week-card is-overlay" style={{ '--project': dragging.color ?? 'var(--border-strong)' } as CSSProperties}>
               <CardFace card={dragging} />
             </div>
           )}
-          {dndOver?.kind !== 'grid' && dragging?.kind === 'today' && (
+          {view !== 'month' && dndOver?.kind !== 'grid' && dragging?.kind === 'today' && (
             <div className="week-in-today is-overlay" style={{ '--project': dragging.color ?? 'var(--border-strong)' } as CSSProperties}>
               <InTodayFace title={dragging.title} />
             </div>
           )}
-          {dndOver?.kind !== 'grid' && dragging?.kind === 'done' && (
+          {view !== 'month' && dndOver?.kind !== 'grid' && dragging?.kind === 'done' && (
             <div className="week-done is-overlay is-done"><DoneFace title={dragging.title} /></div>
           )}
         </DragOverlay>
-      </DndContext>}
+      </DndContext>
     </section>
   )
 }

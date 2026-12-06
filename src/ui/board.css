@@ -792,6 +792,79 @@ html[data-cal-gesture='move'], html[data-cal-gesture='move'] * { cursor: grabbin
 .cal-block-input::placeholder { color: var(--text-faint); }
 .week-view.is-gesture, .week-view.is-gesture * { user-select: none; }
 
+/* ---------- Month calendar ---------- */
+/* A weekday row, then 6 equal rows of day cells filling the area (an optional muted week-number column first). */
+.month-grid {
+  flex: 1; min-height: 0; display: grid; gap: 4px;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-rows: auto repeat(var(--month-rows, 6), minmax(0, 1fr));
+}
+.month-grid.has-week-num { grid-template-columns: 26px repeat(7, minmax(0, 1fr)); }
+.month-weekday { padding: 0 var(--space-2); font-size: 12px; font-weight: 600; color: var(--text-muted); }
+.month-week-num {
+  display: flex; justify-content: flex-end; padding: 6px 3px 0 0; font-size: 11px; color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+.month-cell {
+  display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; padding: 3px 4px 4px;
+  background: var(--surface-2); border: 1px solid transparent; border-radius: var(--radius-md);
+  transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+.month-cell header { display: flex; flex: none; }
+.month-day-num {
+  min-width: 22px; height: 22px; padding: 0 5px; font-size: 12px; font-weight: 600; color: var(--text);
+  background: none; border: 0; border-radius: 999px; cursor: pointer; font-variant-numeric: tabular-nums;
+}
+.month-day-num:hover { background: var(--surface-hover); }
+.month-day-num:focus-visible, .month-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.month-cell.is-today { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.month-cell.is-today .month-day-num { color: var(--accent-text); }
+.month-cell.is-past { opacity: 0.55; }
+.month-cell.is-outside { opacity: 0.45; }
+.month-cell.is-outside .month-day-num { color: var(--text-muted); }
+.month-cell.is-over { border-color: var(--accent); }
+/* Past/outside days stay dim, but light up as a drop target. */
+.month-cell.is-past.is-over, .month-cell.is-outside.is-over { opacity: 0.9; background: var(--accent-soft); }
+.month-entries {
+  list-style: none; margin: 2px 0 0; padding: 0; flex: 0 1 auto; min-height: 0; overflow: hidden;
+  display: flex; flex-direction: column; gap: 2px;
+}
+.month-entry {
+  --project: var(--border-strong);
+  display: flex; align-items: center; gap: 4px; min-width: 0; padding: 1px 6px 1px 8px; font-size: 12px; line-height: 1.4;
+  color: var(--text); border-radius: var(--radius-sm); white-space: nowrap; overflow: hidden;
+}
+.month-entry > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.month-entry.is-task {
+  background: color-mix(in srgb, var(--project) 15%, var(--surface)); box-shadow: inset 3px 0 0 var(--project);
+}
+.month-entry.is-today {
+  color: var(--text-muted); background: color-mix(in srgb, var(--surface) 60%, transparent);
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--project) 55%, transparent), inset 0 0 0 1px var(--border-strong);
+}
+.month-entry.is-item { background: color-mix(in srgb, var(--success) 22%, var(--surface)); box-shadow: inset 3px 0 0 var(--success); }
+.month-entry.is-done { padding-left: 4px; color: var(--text-muted); }
+.month-entry.is-done svg { flex: none; color: var(--success); }
+.month-entry.is-done span { text-decoration: line-through; text-decoration-color: var(--text-faint); }
+.month-entry.is-draggable { cursor: grab; touch-action: none; }
+.month-entry.is-draggable:hover { filter: brightness(0.97); }
+.month-entry.is-placeholder { opacity: 0.4; }
+.month-entry.is-overlay {
+  max-width: 220px; cursor: grabbing; pointer-events: none; background-color: var(--surface);
+  box-shadow: inset 3px 0 0 var(--project), var(--shadow-lg);
+}
+.month-entry.is-item.is-overlay { background: color-mix(in srgb, var(--success) 22%, var(--surface)); box-shadow: inset 3px 0 0 var(--success), var(--shadow-lg); }
+.month-entry.is-done.is-overlay { box-shadow: var(--shadow-lg); }
+.month-more {
+  flex: none; align-self: flex-start; margin-top: 2px; padding: 0 6px; font-size: 11.5px; line-height: 1.5;
+  color: var(--text-muted); background: none; border: 0; border-radius: var(--radius-sm); cursor: pointer;
+}
+.month-more:hover { color: var(--text); background: var(--surface-hover); }
+
 /* ---------- Weekly review ---------- */
 /* The card fills the main area (the view's padding around it); long steps scroll the view. */
 .review-view { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: var(--space-2) 2px 2px; }
