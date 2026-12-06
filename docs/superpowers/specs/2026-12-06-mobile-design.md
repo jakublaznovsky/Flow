@@ -153,9 +153,10 @@ plain text list for support.
 - Store name: **Flow Planner** (App Store and Google Play); the app's in-app name stays "Flow".
 - Developer accounts: personal (the owner's own name as the seller/developer).
 - Main market: the United States; English UI as today.
-- App / bundle id: `com.jakublaznovsky.flowplanner` (designer's call: the owner has no domain;
-  reverse-DNS ids do not require owning one, and the owner's unique handle avoids a clash on Google
-  Play; it can never change after the first release).
+- App / bundle id: `com.flowplanner.app` (owner's choice; Google Play shows no app with this id
+  on 2026-12-06; final check happens when it is registered in Play Console and Apple Developer;
+  reverse-DNS ids do not require owning the domain;
+  it can never change after the first release). The App Store showed no clashing "Flow Planner".
 - Privacy policy: written as part of this project (`docs/privacy-policy.md`, plain English, US
   audience; covers what sync sends to the Cloudflare server (no statement about ads or selling
   data: the owner may add advertising later, and the policy must then be updated before that ships),
