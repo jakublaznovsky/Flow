@@ -62,6 +62,33 @@ describe('titles', () => {
       expect(titleSizer(view).length).toBeGreaterThanOrEqual(max)
     }
   })
+  it('sizer is at least as wide as every real title in a proportional font (Helvetica widths, tabular digits)', () => {
+    // Per-character advance widths (1/1000 em) of Helvetica; digits are tabular (all 556).
+    const W: Record<string, number> = {
+      A: 667, D: 722, F: 611, J: 500, M: 833, N: 722, O: 778, S: 667, T: 611, W: 944,
+      a: 556, b: 556, c: 500, d: 556, e: 556, g: 556, h: 556, i: 222, k: 500, l: 222, m: 833,
+      n: 556, o: 556, p: 556, r: 333, s: 500, t: 278, u: 556, v: 500, y: 500, f: 278,
+      ' ': 278, '–': 556,
+    }
+    const width = (text: string) => [...text].reduce((sum, ch) => {
+      if (/\d/.test(ch)) return sum + 556
+      expect(W[ch], `width of ${JSON.stringify(ch)}`).toBeDefined()
+      return sum + W[ch]
+    }, 0)
+    const views: CalendarView[] = ['day', 'week', 'month']
+    for (const view of views) {
+      let widest = ''
+      for (let i = 0; i < 730; i++) {
+        const date = addDays('2026-01-01', i)
+        const start = view === 'month' ? `${date.slice(0, 8)}01` : date
+        const t = periodTitle(view, start)
+        if (width(t) > width(widest)) widest = t
+      }
+      expect(width(titleSizer(view)), `${view}: "${widest}"`).toBeGreaterThanOrEqual(width(widest))
+    }
+    // The case from review: a May Wednesday is wider than the old September-based day sizer.
+    expect(width(titleSizer('day'))).toBeGreaterThanOrEqual(width('Wednesday 27 May 2026'))
+  })
   it('labels', () => {
     expect(centreLabel('day')).toBe('Today')
     expect(centreLabel('week')).toBe('This week')

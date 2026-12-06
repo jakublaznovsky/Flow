@@ -163,7 +163,8 @@ Data is Markdown files with YAML frontmatter in a user-chosen folder. See
   theirs; a same-day drop (incl. a done entry on its own day) is a no-op. No item creation in Month.
   Edge paging (`edgePage.ts`): during a dnd-kit drag or a grid block move (never resize/create),
   the pointer within 40px of `.week-board`'s left/right edge or past it (only within its height)
-  pages after 700 ms and again every 700 ms; `.cal-edge.is-prev/.is-next` accent band; drag data is
+  pages after 700 ms and again every 700 ms, armed only after the pointer has left the band during
+  that drag (a drag started in the band never pages until it has); `.cal-edge.is-prev/.is-next` accent band; drag data is
   kept from drag start (paging may unmount the source); paging applies nothing; the drop lands
   where released and the view stays there; Escape cancels the drag but keeps the paged period.
 - Tomorrow column = no new state: it is `scheduled === today + 1`. Drops onto it schedule tomorrow

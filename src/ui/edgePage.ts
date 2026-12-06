@@ -21,7 +21,9 @@ export function edgeSide(x: number, rect: { left: number; right: number }, band 
 /**
  * Edge-drag paging: while a drag is held in the left/right band of `area` (and within its height),
  * `onPage(-1 | 1)` fires after `hold` ms, then every `hold` ms while it stays there. Leaving the band
- * or `stop()` clears the timer. `update(x, y)` on every pointer move (it returns the band, so a
+ * or `stop()` clears the timer. The pager is armed only after the pointer has left the band (been in
+ * the area's middle) during that drag; until then the bands count as 0, and `stop()` disarms it
+ * again. `update(x, y)` on every pointer move (it returns the band, so a
  * caller can hold its vertical edge scroll while paging); `side` drives the band highlight. Paging
  * only changes the shown period: the drag itself decides what its release applies.
  */
@@ -33,6 +35,9 @@ export function useEdgePaging({ area, onPage, hold = PAGE_HOLD }: {
   const [side, setSide] = useState<EdgeSide>(0)
   const sideRef = useRef<EdgeSide>(0)
   const timer = useRef<ReturnType<typeof setInterval> | null>(null)
+  // Armed once the pointer has been in the area's middle during this drag: a drag that starts in a
+  // band (on a Monday/Sunday cell, a drawer card's edge) must not page under a still-held pointer.
+  const armed = useRef(false)
   const onPageRef = useRef(onPage)
   onPageRef.current = onPage
 
@@ -51,12 +56,15 @@ export function useEdgePaging({ area, onPage, hold = PAGE_HOLD }: {
 
   const update = useCallback((x: number, y: number): EdgeSide => {
     const r = area.current?.getBoundingClientRect()
-    const s = r && y >= r.top && y <= r.bottom ? edgeSide(x, r) : 0
+    const inside = !!r && y >= r.top && y <= r.bottom
+    const raw = r && inside ? edgeSide(x, r) : 0
+    if (inside && raw === 0) armed.current = true
+    const s = armed.current ? raw : 0
     enter(s)
     return s
   }, [area, enter])
 
-  const stop = useCallback(() => enter(0), [enter])
+  const stop = useCallback(() => { armed.current = false; enter(0) }, [enter])
 
   useEffect(() => clear, [clear])
   return { update, stop, side }

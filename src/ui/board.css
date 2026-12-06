@@ -736,7 +736,7 @@ input.quick-capture, input.quick-capture:focus {
 }
 .cal-day.is-over { background-color: color-mix(in srgb, var(--accent) 6%, transparent); }
 /*
- * Off-screen hints (offscreen.ts): a layer over the whole day grid whose arrows stick to the top of
+ * Off-screen hints (offscreen.tsx): a layer over the whole day grid whose arrows stick to the top of
  * the visible grid (just below the sticky strip row, `top` set inline) and to the scroller's bottom.
  */
 .cal-hints {

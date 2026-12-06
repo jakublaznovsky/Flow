@@ -667,7 +667,7 @@ try {
       if (await num.count()) fail('week number still shown after unchecking')
     }
 
-    // Edge-drag: a strip card held 0.8 s at the board's right edge pages to the next week; dropped
+    // Edge-drag: a strip card dragged through the middle and held 0.8 s at the board's right edge pages to the next week; dropped
     // on that week's Monday. (Late in the week this week may have no open strip card: page on.)
     {
       await head.getByRole('button', { name: 'This week', exact: true }).click()
@@ -680,7 +680,10 @@ try {
       const c = await card.boundingBox()
       await page.mouse.move(c.x + c.width / 2, c.y + c.height / 2)
       await page.mouse.down()
-      await page.mouse.move(board.x + board.width - 12, board.y + board.height / 2, { steps: 15 })
+      // Through the board's middle first: paging arms only once the drag has left the band (the
+      // card may sit in Sunday's column, inside the right band).
+      await page.mouse.move(board.x + board.width / 2, board.y + board.height / 2, { steps: 8 })
+      await page.mouse.move(board.x + board.width - 12, board.y + board.height / 2, { steps: 8 })
       const band = await week.locator('.cal-edge.is-next').count()
       await page.waitForTimeout(800)
       const mon = week.locator('section.week-col').first()

@@ -5,7 +5,7 @@ import { clampBlock, formatTime, GRID_END, GRID_START, placeAt, snap, SNAP, type
 import type { Change, FlowData, ISODate } from '../model/types'
 
 /**
- * Pure Week-calendar handlers: where a drop, drag or key press puts a block (snapped to 15 minutes,
+ * Pure calendar handlers: where a drop, drag or key press puts a block (snapped to 15 minutes,
  * inside 00:00–24:00, at least 15 minutes) and the Change it makes. The components only measure the
  * pointer and call these.
  */

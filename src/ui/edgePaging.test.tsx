@@ -85,6 +85,7 @@ describe('Edge paging: grid block drags', () => {
     const swim = within(day('Thu 3 Dec').querySelector<HTMLElement>('.cal-day')!).getByRole('button', { name: /^Swim/ })
     const y = Y0 + 11 * HOUR_PX + 10
     fireEvent.pointerDown(swim, { clientX: colX(3), clientY: y, button: 0, pointerId: 1 })
+    move(colX(4), y) // a real drag crosses the middle on its way to the edge (that arms paging)
     move(RIGHT, y)
     expect(edge()).toHaveClass('is-next')
     await hold(400)
@@ -110,6 +111,7 @@ describe('Edge paging: grid block drags', () => {
     const spec = within(day('Thu 3 Dec')).getByRole('button', { name: /^Write spec/ })
     const y = Y0 + 2 * HOUR_PX + 10
     fireEvent.pointerDown(spec, { clientX: colX(3), clientY: y, button: 0, pointerId: 1 })
+    move(colX(4), y)
     move(RIGHT, y)
     await hold(800)
     expect(title()).toBe('Week of 7 Dec – 13 Dec 2026')
@@ -125,6 +127,7 @@ describe('Edge paging: grid block drags', () => {
     const swim = within(day('Thu 3 Dec')).getByRole('button', { name: /^Swim/ })
     const y = Y0 + 11 * HOUR_PX + 10
     fireEvent.pointerDown(swim, { clientX: colX(3), clientY: y, button: 0, pointerId: 1 })
+    move(colX(2), y)
     move(10, y)
     expect(edge()).toHaveClass('is-prev')
     await hold(800)
@@ -135,6 +138,21 @@ describe('Edge paging: grid block drags', () => {
     expect(title()).toBe('Week of 23 Nov – 29 Nov 2026')
     fireEvent.pointerUp(window, { clientX: 10, clientY: y, pointerId: 1 })
     await hold(30)
+    expect(store.files).toEqual(before)
+  })
+
+  it('a block grabbed inside the band and moved along it never pages (paging arms only after leaving the band)', async () => {
+    const { store } = await open()
+    const before = { ...store.files }
+    const swim = within(day('Thu 3 Dec')).getByRole('button', { name: /^Swim/ })
+    const y = Y0 + 11 * HOUR_PX + 10
+    fireEvent.pointerDown(swim, { clientX: 10, clientY: y, button: 0, pointerId: 1 })
+    move(12, y + 40)
+    move(14, y + 80)
+    expect(edge()).toBeNull()
+    await hold(1000)
+    expect(title()).toBe('Week of 30 Nov – 6 Dec 2026')
+    fireEvent.keyDown(window, { key: 'Escape' })
     expect(store.files).toEqual(before)
   })
 
@@ -158,6 +176,7 @@ describe('Edge paging: dnd-kit drags', () => {
     const card = within(day('Fri 4 Dec').querySelector<HTMLElement>('.week-strip')!).getByText('Plan release')
     fireEvent.pointerDown(card, { clientX: colX(4), clientY: -20, button: 0, pointerId: 1, isPrimary: true })
     fireEvent.pointerMove(document, { clientX: colX(4) + 20, clientY: -20, pointerId: 1 })
+    move(colX(5), -20) // through the middle (arms paging), then to the edge
     move(RIGHT, -20)
     fireEvent.pointerMove(document, { clientX: RIGHT, clientY: -20, pointerId: 1 })
     await waitFor(() => expect(edge()).toHaveClass('is-next'))
@@ -174,12 +193,30 @@ describe('Edge paging: dnd-kit drags', () => {
     expect(title()).toBe('Week of 7 Dec – 13 Dec 2026')
   })
 
+  it('a strip card dragged from inside the right band along it does not page', async () => {
+    const { store } = await open()
+    const before = { ...store.files }
+    const card = within(day('Fri 4 Dec').querySelector<HTMLElement>('.week-strip')!).getByText('Plan release')
+    fireEvent.pointerDown(card, { clientX: RIGHT, clientY: -20, button: 0, pointerId: 1, isPrimary: true })
+    fireEvent.pointerMove(document, { clientX: RIGHT, clientY: -40, pointerId: 1 })
+    move(RIGHT, -60)
+    fireEvent.pointerMove(document, { clientX: RIGHT, clientY: -60, pointerId: 1 })
+    await hold(1000)
+    expect(edge()).toBeNull()
+    expect(title()).toBe('Week of 30 Nov – 6 Dec 2026')
+    fireEvent.keyDown(document, { key: 'Escape', code: 'Escape' })
+    fireEvent.pointerUp(document, { clientX: RIGHT, clientY: -60, pointerId: 1 })
+    await hold(30)
+    expect(store.files).toEqual(before)
+  })
+
   it('Escape during a dnd-kit drag after paging changes no file and keeps the paged period', async () => {
     const { store } = await open()
     const before = { ...store.files }
     const card = within(day('Fri 4 Dec').querySelector<HTMLElement>('.week-strip')!).getByText('Plan release')
     fireEvent.pointerDown(card, { clientX: colX(4), clientY: -20, button: 0, pointerId: 1, isPrimary: true })
     fireEvent.pointerMove(document, { clientX: colX(4) + 20, clientY: -20, pointerId: 1 })
+    move(colX(5), -20)
     // An overshoot past the area's right edge still pages.
     move(W + 30, -20)
     fireEvent.pointerMove(document, { clientX: W + 30, clientY: -20, pointerId: 1 })

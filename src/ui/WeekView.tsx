@@ -358,6 +358,7 @@ export default function WeekView({
     setDndOver((cur) => (sameOver(cur, next) ? cur : next))
   }
   const onDragEnd = (e: DragEndEvent) => {
+    pager.stop()
     setDragging(null)
     setDndOver(null)
     const drag: Dragged = dragged.current ?? { kind: 'card', ref: String(e.active.id) }
@@ -365,7 +366,7 @@ export default function WeekView({
     const target = dndTarget(e)
     if (target) handleWeekDrop({ drag, target }, { flow, today, month: view === 'month' })
   }
-  const onDragCancel = () => { dragged.current = null; setDragging(null); setDndOver(null) }
+  const onDragCancel = () => { pager.stop(); dragged.current = null; setDragging(null); setDndOver(null) }
 
   const over: Over = g.moving?.to ?? dndOver
   const incoming = (date: ISODate) => (dragging && dndOver?.kind === 'grid' && dndOver.date === date

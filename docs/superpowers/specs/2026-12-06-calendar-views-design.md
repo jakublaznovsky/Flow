@@ -82,8 +82,10 @@ dragging, and the app version in Settings.
 - While a task/done entry/item is being dragged (dnd-kit drags and the grid's pointer gestures),
   holding the pointer within 40 px of the calendar area's right edge for 700 ms pages to the next
   period (day/week/month by view); the left edge pages to the previous one. Holding on keeps paging
-  every 700 ms. Moving out of the band cancels the timer.
-- A subtle accent band shows on the active edge while the pointer is in it.
+  every 700 ms. Moving out of the band cancels the timer. Paging is armed only after the pointer
+  has left the band during that drag: a drag that starts in a band (e.g. on a Monday or Sunday
+  cell) does not page until it has been in the area's middle.
+- A subtle accent band shows on the active edge while the pointer is in it (only once armed).
 - After the drop the view stays on the period where the item was dropped. Escape cancels the drag
   (no change) but keeps the paged period.
 - Paging during a drag never applies anything by itself.

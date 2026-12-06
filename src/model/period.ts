@@ -48,9 +48,13 @@ export function periodTitle(view: CalendarView, start: ISODate): string {
   return `Week of ${s.day} ${s.month}${s.year !== e.year ? ` ${s.year}` : ''} – ${e.day} ${e.month} ${e.year}`
 }
 
-/** The longest real title of a view (rendered invisibly so arrows never move). */
+/**
+ * The widest real title of a view (rendered invisibly so arrows never move). Widths, not lengths:
+ * the title font is proportional (digits are tabular, so any digits of the same count are equal).
+ */
 export function titleSizer(view: CalendarView): string {
-  if (view === 'day') return 'Wednesday 28 Sep 2026'
+  // The longest weekday with the widest month abbreviation in a proportional font ("May": M is wide).
+  if (view === 'day') return 'Wednesday 28 May 2026'
   // Cross-year weeks are the longest: they start 26–31 Dec and end 1–6 Jan, both years written.
   if (view === 'week') return 'Week of 28 Dec 2026 – 3 Jan 2027'
   return 'September 2026'
