@@ -58,13 +58,13 @@ export function nudgeBlock(b: TimeBlock, dir: 'up' | 'down', end: boolean): Time
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const hhmm = (min: number) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`
 
-/** Screen-reader label (the only place a time is written out): "Swim, Thursday 18:00 to 19:30". */
 /** The full weekday name of a date ("Thursday"). */
 export function weekdayName(date: ISODate): string {
   const [y, m, d] = date.split('-').map(Number)
   return WEEKDAYS[new Date(y, m - 1, d).getDay()]
 }
 
+/** Screen-reader label (the only place a time is written out): "Swim, Thursday 18:00 to 19:30". */
 export function blockLabel(title: string, date: ISODate, b: TimeBlock): string {
   return `${title}, ${weekdayName(date)} ${hhmm(b.start)} to ${hhmm(b.end)}`
 }

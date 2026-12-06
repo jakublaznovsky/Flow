@@ -164,6 +164,36 @@ describe('Week calendar: off-screen hints', () => {
     expect(thu.getByRole('button', { name: 'Earlier items on Thursday' })).toBeInTheDocument()
   })
 
+  it('re-measures when a strip or grid changes size (a growing strip moves every grid down)', async () => {
+    const observed: Element[] = []
+    const callbacks: ((entries: unknown[]) => void)[] = []
+    const saved = window.ResizeObserver
+    window.ResizeObserver = class {
+      constructor(cb: (entries: unknown[]) => void) { callbacks.push(cb) }
+      observe(el: Element) { observed.push(el) }
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver
+    try {
+      await open(withEarly())
+      const thuTop = day('Thu 5 Nov').querySelector('.week-col-top')!
+      expect(observed).toContain(thuTop)
+      expect(observed).toContain(grid('Thu 5 Nov'))
+      const scroller = document.querySelector<HTMLElement>('.week-cal')!
+      Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 8 * HOUR_PX })
+      scroller.scrollTop = 5.5 * HOUR_PX // Run (05:00-06:00) partly visible: no Earlier arrow
+      fireEvent.scroll(scroller)
+      const thu = within(day('Thu 5 Nov'))
+      await waitFor(() => expect(thu.queryByRole('button', { name: 'Earlier items on Thursday' })).toBeNull())
+      // The strip grows by 2 hours' height: the grid's 05:00-06:00 now sits under it.
+      Object.defineProperty(thuTop, 'offsetHeight', { configurable: true, value: 2 * HOUR_PX })
+      act(() => { for (const cb of callbacks) cb([]) })
+      expect(await thu.findByRole('button', { name: 'Earlier items on Thursday' })).toBeInTheDocument()
+    } finally {
+      window.ResizeObserver = saved
+    }
+  })
+
   it('an arrow scrolls the nearest hidden block into view with an hour of context, creating nothing', async () => {
     const { user } = await open(withEarly())
     const scroller = document.querySelector<HTMLElement>('.week-cal')!

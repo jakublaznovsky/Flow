@@ -1,4 +1,4 @@
-import { createElement, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { GRID_END, GRID_START, minutesToY, type TimeBlock } from '../model/timeblock'
 
 /**
@@ -52,10 +52,11 @@ function visibleWindow(scroller: HTMLElement, grid: HTMLElement): { top: number;
 
 const same = (a: TimeBlock | null, b: TimeBlock | null) => a === b || (!!a && !!b && a.start === b.start && a.end === b.end)
 
-const Arrow = ({ up }: { up: boolean }) => createElement('svg', {
-  viewBox: '0 0 12 12', width: 12, height: 12, 'aria-hidden': 'true', fill: 'none', stroke: 'currentColor',
-  strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round',
-}, createElement('path', { d: up ? 'M3 7.5l3-3 3 3' : 'M3 4.5l3 3 3-3' }))
+const Arrow = ({ up }: { up: boolean }) => (
+  <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+    <path d={up ? 'M3 7.5l3-3 3 3' : 'M3 4.5l3 3 3-3'} />
+  </svg>
+)
 
 interface HintsProps {
   scroller: RefObject<HTMLElement | null>
@@ -70,14 +71,14 @@ interface HintsProps {
  * Up/down arrows for one day column (rendered inside its grid, which is their containing block):
  * shown while a block lies entirely above / below the visible grid, at the top edge of the visible
  * area (sticky below the strips) / at the scroller's bottom. A click scrolls the nearest such block
- * into view with an hour of context. Recomputed on scroll and resize (once per frame) and when the
- * blocks change. No time text: the buttons have only aria-labels.
+ * into view with an hour of context. Recomputed on scroll and on size changes of the scroller, the
+ * column's strip (a growing strip moves every grid down) and the grid (once per frame), and when
+ * the blocks change. No time text: the buttons have only aria-labels.
  */
 export function OffscreenHints({ scroller, blocks, weekday, pxPerHour }: HintsProps) {
   const ref = useRef<HTMLDivElement>(null)
   const [state, setState] = useState<{ above: TimeBlock | null; below: TimeBlock | null; strip: number }>({ above: null, below: null, strip: 0 })
   const blocksRef = useRef(blocks)
-  blocksRef.current = blocks
 
   const measure = useCallback(() => {
     const el = scroller.current
@@ -90,7 +91,11 @@ export function OffscreenHints({ scroller, blocks, weekday, pxPerHour }: HintsPr
 
   // Blocks are rebuilt on every render; compare their times so a re-render alone does not re-measure.
   const key = blocks.map((b) => `${b.start}-${b.end}`).join(',')
-  useLayoutEffect(measure, [measure, key])
+  useLayoutEffect(() => {
+    blocksRef.current = blocks
+    measure()
+    // `key` stands for `blocks` (same times, same measurement).
+  }, [measure, key])
 
   useEffect(() => {
     const el = scroller.current
@@ -103,7 +108,13 @@ export function OffscreenHints({ scroller, blocks, weekday, pxPerHour }: HintsPr
     el.addEventListener('scroll', schedule, { passive: true })
     window.addEventListener('resize', schedule)
     const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null
-    ro?.observe(el)
+    if (ro) {
+      ro.observe(el)
+      const grid = ref.current?.closest<HTMLElement>('.cal-day')
+      const strip = grid?.closest('.week-col')?.querySelector<HTMLElement>('.week-col-top')
+      if (grid) ro.observe(grid)
+      if (strip) ro.observe(strip)
+    }
     return () => {
       el.removeEventListener('scroll', schedule)
       window.removeEventListener('resize', schedule)
@@ -126,14 +137,24 @@ export function OffscreenHints({ scroller, blocks, weekday, pxPerHour }: HintsPr
 
   // A press on an arrow is not a press on the grid (it would start a new item).
   const stop = (e: { stopPropagation: () => void }) => e.stopPropagation()
-  return createElement('div', { ref, className: 'cal-hints' },
-    state.above && createElement('button', {
-      type: 'button', className: 'cal-hint is-up', 'aria-label': `Earlier items on ${weekday}`,
-      style: { top: `${state.strip + 4}px` }, onPointerDown: stop, onClick: () => reveal('up'),
-    }, createElement(Arrow, { up: true })),
-    state.below && createElement('button', {
-      type: 'button', className: 'cal-hint is-down', 'aria-label': `Later items on ${weekday}`,
-      onPointerDown: stop, onClick: () => reveal('down'),
-    }, createElement(Arrow, { up: false })),
+  return (
+    <div ref={ref} className="cal-hints">
+      {state.above && (
+        <button
+          type="button" className="cal-hint is-up" aria-label={`Earlier items on ${weekday}`}
+          style={{ top: `${state.strip + 4}px` }} onPointerDown={stop} onClick={() => reveal('up')}
+        >
+          <Arrow up />
+        </button>
+      )}
+      {state.below && (
+        <button
+          type="button" className="cal-hint is-down" aria-label={`Later items on ${weekday}`}
+          onPointerDown={stop} onClick={() => reveal('down')}
+        >
+          <Arrow up={false} />
+        </button>
+      )}
+    </div>
   )
 }
