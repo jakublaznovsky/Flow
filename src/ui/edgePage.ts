@@ -8,12 +8,13 @@ export const PAGE_BAND = 40
 export const PAGE_HOLD = 700
 
 /**
- * Which paging band a pointer at `x` is in: -1 within `band` px of the area's left edge, 1 within
- * `band` px of its right edge, 0 elsewhere (including outside the area).
+ * Which paging band a pointer at `x` is in: -1 within `band` px of the area's left edge or beyond
+ * it, 1 within `band` px of its right edge or beyond it, 0 in between. There is no outer bound: a
+ * drag flung past the edge (into the view padding, the sidebar, or off the window) keeps paging.
  */
 export function edgeSide(x: number, rect: { left: number; right: number }, band = PAGE_BAND): EdgeSide {
-  if (x >= rect.left && x < rect.left + band) return -1
-  if (x <= rect.right && x > rect.right - band) return 1
+  if (x < rect.left + band) return -1
+  if (x > rect.right - band) return 1
   return 0
 }
 
@@ -60,5 +61,3 @@ export function useEdgePaging({ area, onPage, hold = PAGE_HOLD }: {
   useEffect(() => clear, [clear])
   return { update, stop, side }
 }
-
-export type EdgePager = ReturnType<typeof useEdgePaging>

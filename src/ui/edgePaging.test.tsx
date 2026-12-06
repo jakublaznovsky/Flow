@@ -173,4 +173,24 @@ describe('Edge paging: dnd-kit drags', () => {
     await waitFor(() => expect(store.files['projects/flow-app.md']).toContain('scheduled: 2026-12-07'))
     expect(title()).toBe('Week of 7 Dec – 13 Dec 2026')
   })
+
+  it('Escape during a dnd-kit drag after paging changes no file and keeps the paged period', async () => {
+    const { store } = await open()
+    const before = { ...store.files }
+    const card = within(day('Fri 4 Dec').querySelector<HTMLElement>('.week-strip')!).getByText('Plan release')
+    fireEvent.pointerDown(card, { clientX: colX(4), clientY: -20, button: 0, pointerId: 1, isPrimary: true })
+    fireEvent.pointerMove(document, { clientX: colX(4) + 20, clientY: -20, pointerId: 1 })
+    // An overshoot past the area's right edge still pages.
+    move(W + 30, -20)
+    fireEvent.pointerMove(document, { clientX: W + 30, clientY: -20, pointerId: 1 })
+    await waitFor(() => expect(edge()).toHaveClass('is-next'))
+    await hold(800)
+    expect(title()).toBe('Week of 7 Dec – 13 Dec 2026')
+    fireEvent.keyDown(document, { key: 'Escape', code: 'Escape' })
+    await waitFor(() => expect(edge()).toBeNull())
+    fireEvent.pointerUp(document, { clientX: colX(0), clientY: -20, pointerId: 1 })
+    await hold(800)
+    expect(title()).toBe('Week of 7 Dec – 13 Dec 2026')
+    expect(store.files).toEqual(before)
+  })
 })

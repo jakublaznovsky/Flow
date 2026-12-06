@@ -15,9 +15,9 @@ describe('edgeSide', () => {
     expect(edgeSide(rect.right, rect)).toBe(1)
   })
 
-  it('is 0 outside the area and honours a custom band', () => {
-    expect(edgeSide(rect.left - 1, rect)).toBe(0)
-    expect(edgeSide(rect.right + 1, rect)).toBe(0)
+  it('keeps paging past the edge (an overshoot into the sidebar or off the window) and honours a custom band', () => {
+    expect(edgeSide(rect.right + 30, rect)).toBe(1)
+    expect(edgeSide(rect.left - 100, rect)).toBe(-1)
     expect(edgeSide(rect.left + 15, rect, 16)).toBe(-1)
     expect(edgeSide(rect.left + 16, rect, 16)).toBe(0)
   })
