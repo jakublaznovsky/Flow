@@ -744,13 +744,13 @@ input.quick-capture, input.quick-capture:focus {
   display: flex; flex-direction: column; align-items: center; justify-content: space-between;
 }
 .cal-hint {
-  position: sticky; pointer-events: auto; width: 26px; height: 18px; margin: 3px 0; padding: 0;
+  position: sticky; pointer-events: auto; width: 44px; height: 30px; margin: 4px 0; padding: 0;
   display: grid; place-items: center; cursor: pointer; color: var(--text-muted);
   background: color-mix(in srgb, var(--surface) 92%, transparent); border: 1px solid var(--border-strong);
   border-radius: 999px; box-shadow: var(--shadow-sm);
   transition: color var(--dur) var(--ease), background var(--dur) var(--ease);
 }
-.cal-hint.is-down { bottom: 4px; margin-top: auto; }
+.cal-hint.is-down { bottom: 6px; margin-top: auto; }
 .cal-hint:hover { color: var(--accent-text); background: var(--surface-hover); }
 .cal-hint:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 

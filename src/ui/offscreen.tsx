@@ -53,8 +53,8 @@ function visibleWindow(scroller: HTMLElement, grid: HTMLElement): { top: number;
 const same = (a: TimeBlock | null, b: TimeBlock | null) => a === b || (!!a && !!b && a.start === b.start && a.end === b.end)
 
 const Arrow = ({ up }: { up: boolean }) => (
-  <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-    <path d={up ? 'M3 7.5l3-3 3 3' : 'M3 4.5l3 3 3-3'} />
+  <svg viewBox="0 0 12 12" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+    <path d={up ? 'M2.5 8l3.5-3.5 3.5 3.5' : 'M2.5 4l3.5 3.5 3.5-3.5'} />
   </svg>
 )
 
