@@ -152,7 +152,7 @@ A "Sync" section in Settings, matching the existing calm style (no dialogs excep
   folder's current files will be moved aside. This is the only dialog.
 - On: one muted status line — "Synced", "Syncing…", or "Offline — changes will sync later" — plus
   **Show code**, **New code** (rotate) and **Stop syncing on this device** (keeps all local files;
-  forgets the code and the local documents).
+  forgets the code; the local documents are kept, so rejoining the same space later merges, see §13).
 - Errors (server unreachable, wrong code, a merged file that failed to parse, schema too new) go
   only to `flow-issues.log`; the status line says "Offline" or "Not syncing" at most.
 
@@ -163,7 +163,7 @@ A "Sync" section in Settings, matching the existing calm style (no dialogs excep
   understand.
 - Unknown frontmatter fields sync as-is (they are just values in the twin), so older and newer
   Flow versions with the same schema keep each other's extra fields.
-- The repeated-id rule stays: `dedupeCalendarIds` and task id assignment happen at parse time;
+- The repeated-id rule stays as a safety net (`dedupeCalendarIds`, task id assignment at parse time), but new ids no longer collide (§13.1);
   a repaired id is written back through the normal save path (and synced from there).
 
 ## 10. Testing
@@ -190,3 +190,32 @@ A "Sync" section in Settings, matching the existing calm style (no dialogs excep
 
 - A free Cloudflare account and an API token (stored as a GitHub repository secret) to deploy the
   Worker.
+
+## 13. Decisions after the builder review (designer's calls, owner to check)
+
+1. **Ids made offline must not collide.** While sync is on, new task / inbox / calendar item ids
+   get a short random suffix: `t<n>-<4 base36 chars>` (e.g. `t7-k3f9`), likewise `i…`, `c…`.
+   Existing ids are untouched; refs in day files (`slug/t7-k3f9`) work as today. The parsers
+   accept any non-empty id string (check and widen if needed). This is the one folder-format
+   change; it bumps the index `schema` to 1 (older Flow versions never sync, see §9).
+2. **The same path created on two devices offline** (today's day file, a week's calendar file,
+   `inbox.md`, a project with the same name) must become one document. Each path's document is
+   created from a deterministic genesis (fixed initial change derived from `spaceId + path`), so
+   two devices that create it independently share history and merge. Lists without ids (`planned`,
+   `done`, `focus`) are diffed so additions are list inserts (both sides' entries survive), never
+   positional overwrites of other entries. Two projects created with the same name merge into one.
+3. **Delete vs edit, and moves across files** (delete project, park, promote, move a calendar item
+   to another week, `completeOn`): an edit beats a delete — if remote edits arrive for a path this
+   device deleted, the file is recreated; a project deleted on one device is copied to `deleted/`
+   on every desktop that had it. A move racing an edit may leave the item in both places; a
+   duplicate is acceptable, a lost edit is not. Known v1 limits, covered by tests.
+4. **"New code" and rejoining.** Joining a space this device already holds documents for (same
+   `spaceId`) just stores the new secret and merges — no moving aside, no dialog. The
+   `before-sync-…` move only happens when joining a *different* space with a non-empty folder.
+5. **A merged document that no longer parses** stays frozen: each device keeps showing its last
+   good version (desktop: the file on disk; phone: a last-good text cache), logs once, and does not
+   retry in a loop. The next valid local save of that file on any device is diffed from that
+   device's last good version and replaces the invalid fields, which ends the conflict.
+6. Builder's own calls recorded by the review: diff local saves against the last version the app
+   saw (not the live merged document), catch up on start after the app was closed, rate-limit
+   `POST /spaces`.

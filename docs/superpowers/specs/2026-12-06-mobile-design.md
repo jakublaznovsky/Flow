@@ -51,8 +51,8 @@ iOS toolchain; builds are verified on the owner's machines / CI (§8).
 - Storage: an **AutomergeFileStore** implementing `FileStore` directly on the sync documents
   (read = render twin to text; write = diff into twin; list = from the index document; watch =
   remote changes). The model, parsers and `useFlow` run unchanged on top of it.
-- Local document storage: IndexedDB in the WebView (Automerge's storage), plus
-  `navigator.storage.persist()`; the pairing code in secure storage (Keychain / Android
+- Local document storage: native files through Capacitor Filesystem (an Automerge storage adapter;
+  WebView storage can be cleared by the OS); the pairing code in secure storage (Keychain / Android
   Keystore plugin); other local settings (`calendarView`, etc.) in Capacitor Preferences behind the
   existing `Settings` interface.
 - No Tauri, no global shortcut, no dictation command: the phone keyboard's own microphone does
@@ -92,8 +92,8 @@ Bottom tab bar (always visible, 5 slots):
 Moving things on touch:
 - Every card has a "⋯" button (always visible) with Move to Today / Tomorrow / To do / Done,
   Schedule… (date picker), Park, Edit, Delete — the same model functions as the desktop.
-- Drag to reorder or move happens only after a long-press (≈ 400 ms, with haptic feedback);
-  a plain swipe always scrolls (`touch-action` set accordingly).
+- No drag and drop in mobile 1.0: every move goes through the "⋯" menu; a swipe always scrolls.
+  Card order stays per device, as on the desktop (`columnOrder` is a local setting).
 - Touch targets ≥ 44×44 pt; no control appears only on hover.
 
 ## 7. Behaviour rules carried over
@@ -124,7 +124,7 @@ plain text list for support.
 - Unit: AutomergeFileStore against the same FileStore contract tests as MemoryFileStore.
 - jsdom: mobile screens (tabs, capture sheet, card menu actions, project picker on mobile).
 - Playwright with phone emulation (iPhone 13, Pixel 7) on the mobile Vite entry: capture, tick a
-  step, move a task with the menu and with long-press drag, a swipe scrolls without moving cards,
+  step, move a task with the menu, a swipe scrolls without moving cards,
   sync with a desktop instance through a local `wrangler dev` server.
 - Manual on real devices before each store release.
 
@@ -133,3 +133,17 @@ plain text list for support.
 - Apple Developer Program and Google Play Console accounts.
 - For iOS builds: GitHub Actions macOS runner secrets (certificate, provisioning, App Store
   Connect API key).
+
+## 12. Decisions after the builder review (designer's calls, owner to check)
+
+1. **Phone-only users are real** (people without the desktop app). Mobile 1.0 therefore adds a
+   small Projects screen (from Settings): create, rename, pause/resume, archive; delete uses the
+   desktop's `DeleteDialog` pattern. No export in 1.0: the data lives on the phone and on the sync
+   server; export comes with the desktop app or later.
+2. **No drag and drop in 1.0** (see §6): moves through the "⋯" menu only; order is per device.
+3. **Stop syncing on a phone** keeps the local documents (the phone has no folder, so forgetting
+   them would delete everything); "New code" from another device → enter the new code, it merges
+   (sync spec §13.4). Removing all Flow data from the phone is done by uninstalling the app.
+4. **A merged document that fails to parse** shows its last good version from a per-path cache of
+   the last text that parsed (sync spec §13.5).
+5. **Storage** is native files via Capacitor Filesystem, not WebView IndexedDB (§4).
