@@ -40,14 +40,29 @@ dragging, and the app version in Settings.
 - Settings shows one muted line "Flow 0.4.0" (from `package.json` version, injected at build time
   via Vite `define` as `__APP_VERSION__`), at the bottom of the panel.
 
-## 5. Day view
+## 5. Full-day grid (Day and Week)
 
-- The same untimed strip + 07:00–24:00 grid as Week, one wide column for the shown day (today by
+- The time grid now covers **00:00–24:00** (was 07:00–24:00) in Day and Week: axis 0…24, hour lines,
+  `GRID_START = 0`. Task/item `time` validity widens to 00:00 ≤ start < end ≤ 24:00 (15-min
+  multiples, strict as before); every existing file stays valid. Clamping, snapping, drops and
+  resizing use the new bounds.
+- On first open the grid scrolls to the current hour (this period) or to 07:00 (other periods).
+- **Off-screen hints:** for each day column, when at least one block lies entirely above the
+  visible part of the grid, a small up-arrow button sits at the top edge of that column's visible
+  area; when one lies entirely below, a down-arrow at the bottom edge. They update live while
+  scrolling (a partly visible block counts as visible, so its arrow disappears as soon as it scrolls
+  into view and reappears when it leaves). Clicking an arrow scrolls the grid so the nearest hidden
+  block in that direction is visible. Arrows are buttons with aria-labels ("Earlier items on
+  Thursday" / "Later items on Thursday"); no time text.
+
+## 6. Day view
+
+- The same untimed strip + 00:00–24:00 grid as Week, one wide column for the shown day (today by
   default). Same interactions: move/resize/create, rename/delete items, strip↔grid, Unscheduled↔grid
   drops, keyboard, aria-labels, scroll to current hour on first open.
 - Paging moves one day.
 
-## 6. Month view
+## 7. Month view
 
 - Grid of 6 rows × 7 columns (Mon–Sun) covering the month; days outside the month are dimmed, today
   highlighted, past days dimmed as in Week.
@@ -62,7 +77,7 @@ dragging, and the app version in Settings.
   a file to write is skipped.
 - No item creation in Month (create in Day/Week).
 
-## 7. Edge-drag paging (all views)
+## 8. Edge-drag paging (all views)
 
 - While a task/done entry/item is being dragged (dnd-kit drags and the grid's pointer gestures),
   holding the pointer within 40 px of the calendar area's right edge for 700 ms pages to the next
@@ -73,14 +88,15 @@ dragging, and the app version in Settings.
   (no change) but keeps the paged period.
 - Paging during a drag never applies anything by itself.
 
-## 8. Unchanged
+## 9. Unchanged
 
 - The Unscheduled drawer stays above every view; no time text anywhere (aria-labels only); data
   formats unchanged; times/items still never reach Board/Progress/review/AI/search.
 
-## 9. Testing
+## 10. Testing
 
-- Unit: period math (day/week/month offsets, month grid 6×7, ISO week numbers incl. year edges),
+- Unit: 00:00 grid bounds (parse/clamp/snap at 00:00 and 24:00), off-screen hint visibility per
+  column for a given scroll window, period math (day/week/month offsets, month grid 6×7, ISO week numbers incl. year edges),
   titles and sizers, month cell ordering/overflow, month drop handler (tasks + items), edge-paging
   timer logic (pure, fake timers).
 - UI (jsdom): view switcher + persistence, header order and labels, week number on/off, version
