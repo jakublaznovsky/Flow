@@ -23,6 +23,7 @@ import MonthView, { MonthEntryFace } from './MonthView'
 import { DayGrid, hitAt, minutesAt, TimeAxis, useGridGestures, type Gestures, type Over } from './TimeGrid'
 import type { useFlow } from './useFlow'
 import { useEdgeScroll } from './edgeScroll'
+import { useEdgePaging } from './edgePage'
 import WeekStrip, { CardFace, DoneFace, InTodayFace, WeekCard, type DragItem } from './WeekStrip'
 
 type Flow = ReturnType<typeof useFlow>
@@ -258,10 +259,18 @@ export default function WeekView({
   const page = (delta: number) => setPeriod((p) => ({ ...p, offset: p.offset + delta }))
   const chooseView = (v: CalendarView) => { if (v !== view) onView?.(v) }
   const [dragging, setDragging] = useState<DragItem | null>(null)
+  // What the dnd-kit drag carries, kept from its start: paging can unmount the dragged entry's
+  // column/cell, and dnd-kit then reports empty `active.data` (the drag itself goes on, and the
+  // DragOverlay keeps its last measured rect).
+  const dragged = useRef<DragItem | null>(null)
   const [dndOver, setDndOver] = useState<Over>(null)
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
   const scroller = useRef<HTMLDivElement>(null)
-  const g = useGridGestures({ apply: flow.apply, today, scroller })
+  // Edge-drag paging: holding a drag (dnd-kit or a block move) in the left/right band of the
+  // calendar area (the drawer and the days or month below it) pages the period. It applies nothing.
+  const area = useRef<HTMLDivElement>(null)
+  const pager = useEdgePaging({ area, onPage: (dir) => page(dir) })
+  const g = useGridGestures({ apply: flow.apply, today, scroller, pager })
   // The pointer during a dnd-kit drag, read from the pointer events themselves: dnd-kit's delta also
   // counts scrolling, which would put the drop off the pointer. dnd-kit's own auto-scroll is off (it
   // scrolled the grid while the pointer was nowhere near its edges); like a block drag, the grid
@@ -278,14 +287,29 @@ export default function WeekView({
     if (!isDragging) return
     const onMove = (e: PointerEvent) => {
       pointer.current = { x: e.clientX, y: e.clientY }
-      edge.update(e.clientX, e.clientY)
+      // In a paging band the period pages sideways; the vertical edge scroll waits meanwhile.
+      if (pager.update(e.clientX, e.clientY)) edge.stop()
+      else edge.update(e.clientX, e.clientY)
     }
     window.addEventListener('pointermove', onMove, true)
     return () => {
       window.removeEventListener('pointermove', onMove, true)
       edge.stop()
+      pager.stop()
     }
-  }, [isDragging, edge.update, edge.stop])
+  }, [isDragging, edge.update, edge.stop, pager.update, pager.stop])
+
+  // After a page under a held drag, the pointer is over another period's day: hit-test it again
+  // (the grid ghost / highlights follow, and the release lands there).
+  const retrack = useRef(() => {})
+  retrack.current = () => {
+    g.retrack()
+    const p = pointer.current
+    if (!dragging || !p) return
+    const next = targetAt(p.x, p.y)
+    setDndOver((cur) => (sameOver(cur, next) ? cur : next))
+  }
+  useLayoutEffect(() => { retrack.current() }, [view, offset])
 
   // When the grid first appears (the view opens, or Month switches to Day/Week): the current hour
   // (one hour of context above it) in the current period, 07:00 otherwise. The strips stay on top
@@ -326,7 +350,8 @@ export default function WeekView({
   }
   const onDragStart = (e: DragStartEvent) => {
     pointer.current = null
-    setDragging((e.active.data.current as DragItem | undefined) ?? null)
+    dragged.current = (e.active.data.current as DragItem | undefined) ?? null
+    setDragging(dragged.current)
   }
   const onDragMove = (e: DragMoveEvent) => {
     const next = dndTarget(e)
@@ -335,11 +360,12 @@ export default function WeekView({
   const onDragEnd = (e: DragEndEvent) => {
     setDragging(null)
     setDndOver(null)
-    const drag: Dragged = (e.active.data.current as DragItem | undefined) ?? { kind: 'card', ref: String(e.active.id) }
+    const drag: Dragged = dragged.current ?? { kind: 'card', ref: String(e.active.id) }
+    dragged.current = null
     const target = dndTarget(e)
     if (target) handleWeekDrop({ drag, target }, { flow, today, month: view === 'month' })
   }
-  const onDragCancel = () => { setDragging(null); setDndOver(null) }
+  const onDragCancel = () => { dragged.current = null; setDragging(null); setDndOver(null) }
 
   const over: Over = g.moving?.to ?? dndOver
   const incoming = (date: ISODate) => (dragging && dndOver?.kind === 'grid' && dndOver.date === date
@@ -367,7 +393,7 @@ export default function WeekView({
     <section className={`week-view is-${view}${g.gesture ? ' is-gesture' : ''}`} aria-label="Calendar">
       {headerSlot ? createPortal(header, headerSlot) : header}
       <DndContext sensors={sensors} autoScroll={false} onDragStart={onDragStart} onDragMove={onDragMove} onDragEnd={onDragEnd} onDragCancel={onDragCancel}>
-        <div className="week-board">
+        <div className="week-board" ref={area}>
           <Tray cards={plan.unscheduled} open={trayOpen} onToggle={() => onToggleTray?.()} over={over?.kind === 'unscheduled'} />
           {view === 'month' ? (
             <MonthView
@@ -386,6 +412,7 @@ export default function WeekView({
               ))}
             </div>
           )}
+          {pager.side !== 0 && <div className={`cal-edge ${pager.side < 0 ? 'is-prev' : 'is-next'}`} aria-hidden="true" />}
         </div>
         {/* Over a grid the drop ghost shows where it lands; the floating card would only cover it. */}
         <DragOverlay dropAnimation={null}>

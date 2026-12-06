@@ -3,6 +3,7 @@ import { deleteCalendarItem, updateCalendarItem } from '../model/calendar'
 import { GRID_END, GRID_START, layoutLanes, minutesToY, yToMinutes, type TimeBlock } from '../model/timeblock'
 import type { Change, FlowData, ISODate } from '../model/types'
 import { useEdgeScroll } from './edgeScroll'
+import type { EdgeSide } from './edgePage'
 import CalendarBlock, { blockStyle, GhostBlock, HOUR_PX, TitleInput, type BlockData, type Edge } from './CalendarBlock'
 import {
   clickBlock, createItem, dropItem, dropTask, moveBlock, nudgeBlock, placeTask, resizeBlock, spanBlock, type WeekTarget,
@@ -59,12 +60,22 @@ type Gesture =
 
 const MOVE_THRESHOLD = 4
 
+/** Edge-drag paging fed by a block move (`useEdgePaging`): the pointer, and the end of the drag. */
+export interface Pager {
+  update: (x: number, y: number) => EdgeSide
+  stop: () => void
+}
+
 /**
  * Pointer gestures in the grid (plain pointer events, not dnd-kit): move a block across times and
  * days (or onto a strip / the drawer), resize from its edges, click or drag on empty grid to start a
  * new item; plus the keyboard and the inline title inputs. Each gesture makes one apply on release.
+ * A block move also feeds `pager` (edge-drag paging): the period can change under the pointer, so
+ * the caller calls `retrack()` once the new period is rendered, and the release hit-tests it.
  */
-export function useGridGestures({ apply, today, scroller }: { apply: Apply; today: ISODate; scroller: RefObject<HTMLElement | null> }) {
+export function useGridGestures({ apply, today, scroller, pager }: {
+  apply: Apply; today: ISODate; scroller: RefObject<HTMLElement | null>; pager?: Pager
+}) {
   const [gesture, setGestureState] = useState<Gesture | null>(null)
   const gRef = useRef<Gesture | null>(null)
   const [draft, setDraft] = useState<{ date: ISODate; block: TimeBlock } | null>(null)
@@ -73,6 +84,8 @@ export function useGridGestures({ apply, today, scroller }: { apply: Apply; toda
   busy.current = draft !== null || editing !== null
   const refocus = useRef<string | null>(null)
   const cleanup = useRef<(() => void) | null>(null)
+  const pagerRef = useRef(pager)
+  pagerRef.current = pager
 
   const setGesture = (g: Gesture | null) => {
     gRef.current = g
@@ -115,6 +128,8 @@ export function useGridGestures({ apply, today, scroller }: { apply: Apply; toda
       if (hit?.kind === 'grid') to = { kind: 'grid', date: hit.date, block: moveBlock(g.src.block, minutesAt(hit.date, e.clientY) - g.grab) }
       else if (hit && g.src.kind === 'task') to = hit as Exclude<Hit, { kind: 'grid' }>
       setGesture({ ...g, active, to })
+      // In a paging band the period pages sideways; the vertical edge scroll waits meanwhile.
+      if (pagerRef.current?.update(e.clientX, e.clientY)) { edgeScroll.stop(); return }
     } else if (g.kind === 'resize') {
       setGesture({ ...g, block: resizeBlock(g.src.block, g.edge, minutesAt(g.src.date, e.clientY) - g.grab) })
     } else {
@@ -157,6 +172,7 @@ export function useGridGestures({ apply, today, scroller }: { apply: Apply; toda
       window.removeEventListener('pointercancel', cancel)
       window.removeEventListener('keydown', key, true)
       edgeScroll.stop()
+      pagerRef.current?.stop()
       delete document.documentElement.dataset.calGesture
       last.current = null
       cleanup.current = null
@@ -218,6 +234,8 @@ export function useGridGestures({ apply, today, scroller }: { apply: Apply; toda
     /** The block being moved (shown faded in place) and where it would land. */
     moving: gesture?.kind === 'move' && gesture.active ? gesture : null,
     onBlockPointerDown, onGridPointerDown, onBlockKeyDown, onRenamed, onDraftDone,
+    /** Re-hit-test the last pointer position (after the period paged under a held pointer). */
+    retrack: () => { if (last.current) track(last.current) },
     onRename: (data: BlockData) => setEditing(data.id),
     onDelete: (data: BlockData) => apply((d) => deleteCalendarItem(d, data.id)),
   }
