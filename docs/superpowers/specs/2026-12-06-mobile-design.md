@@ -157,6 +157,7 @@ plain text list for support.
   reverse-DNS ids do not require owning one, and the owner's unique handle avoids a clash on Google
   Play; it can never change after the first release).
 - Privacy policy: written as part of this project (`docs/privacy-policy.md`, plain English, US
-  audience; covers what sync sends to the Cloudflare server, that nothing is sold or used for ads,
+  audience; covers what sync sends to the Cloudflare server (no statement about ads or selling
+  data: the owner may add advertising later, and the policy must then be updated before that ships),
   no analytics, how to delete data) and served by the sync Worker at `/privacy` (the GitHub repo is
   private, so GitHub Pages is not used). Store "App Privacy" / "Data safety" answers follow it.
