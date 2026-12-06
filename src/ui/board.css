@@ -9,6 +9,11 @@
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .topbar { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-4) var(--space-6) var(--space-3); min-height: 62px; }
 .header-slot { flex: 1; min-width: 0; }
+/* The calendar header never shrinks under its content: the search box gives way first (to 160px). */
+.header-slot:has(> .week-head) { flex: 1 0 auto; }
+.topbar:has(.week-head) .topbar-tools { flex: 0 1 auto; min-width: 0; }
+.topbar:has(.week-head) .search { flex: 0 1 280px; min-width: 160px; }
+.topbar:has(.week-head) .dictate { flex: 0 1 calc(280px + 34px + var(--space-2)); min-width: 200px; }
 .focus-slot { padding: 0 var(--space-6); }
 .focus-slot:empty { display: none; }
 .content { flex: 1; min-height: 0; display: flex; }
@@ -592,16 +597,16 @@ input.quick-capture, input.quick-capture:focus {
 .month-picker-head { display: flex; align-items: center; gap: 2px; margin-bottom: var(--space-2); }
 .month-picker-year { flex: 1; font-size: 14px; font-weight: 650; font-variant-numeric: tabular-nums; padding-left: 4px; }
 .month-picker-head .icon-btn { width: 28px; height: 28px; }
-.month-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
-.month-cell {
+.month-picker-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.month-picker-cell {
   padding: 8px 0; background: none; border: 1px solid transparent; border-radius: var(--radius-md);
   color: var(--text); font: inherit; font-size: 13px; cursor: pointer;
   transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
 }
-.month-cell:hover { background: var(--surface-hover); }
-.month-cell.is-today { border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--accent-text); }
-.month-cell[aria-current='true'] { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
-.month-cell[aria-current='true']:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.month-picker-cell:hover { background: var(--surface-hover); }
+.month-picker-cell.is-today { border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--accent-text); }
+.month-picker-cell[aria-current='true'] { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
+.month-picker-cell[aria-current='true']:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
 .week-nav { display: flex; align-items: center; gap: 2px; flex: none; }
 .week-nav .btn { padding: 4px 12px; }
 .week-nav .icon-btn { width: 36px; height: 36px; }
@@ -842,7 +847,9 @@ html[data-cal-gesture='move'], html[data-cal-gesture='move'] * { cursor: grabbin
 }
 .month-entry {
   --project: var(--border-strong);
-  display: flex; align-items: center; gap: 4px; min-width: 0; padding: 1px 6px 1px 8px; font-size: 12px; line-height: 1.4;
+  /* A fixed 18px line (MonthView's LINE_PX): the cell shows as many as fit, never squeezed. */
+  flex: none; box-sizing: border-box; height: 18px;
+  display: flex; align-items: center; gap: 4px; min-width: 0; padding: 1px 6px 1px 8px; font-size: 12px; line-height: 16px;
   color: var(--text); border-radius: var(--radius-sm); white-space: nowrap; overflow: hidden;
 }
 .month-entry > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -867,7 +874,7 @@ html[data-cal-gesture='move'], html[data-cal-gesture='move'] * { cursor: grabbin
 .month-entry.is-item.is-overlay { background: color-mix(in srgb, var(--success) 22%, var(--surface)); box-shadow: inset 3px 0 0 var(--success), var(--shadow-lg); }
 .month-entry.is-done.is-overlay { box-shadow: var(--shadow-lg); }
 .month-more {
-  flex: none; align-self: flex-start; margin-top: 2px; padding: 0 6px; font-size: 11.5px; line-height: 1.5;
+  flex: none; align-self: flex-start; height: 18px; margin-top: 2px; padding: 0 6px; font-size: 11.5px; line-height: 18px;
   color: var(--text-muted); background: none; border: 0; border-radius: var(--radius-sm); cursor: pointer;
 }
 .month-more:hover { color: var(--text); background: var(--surface-hover); }

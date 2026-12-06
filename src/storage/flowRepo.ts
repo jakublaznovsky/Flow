@@ -57,7 +57,7 @@ tasks:
     status: todo
     created: 2026-11-03
     scheduled: 2026-11-06 # planned for this day (see below)
-    time: "09:00-10:30"   # its time on that day in the Week view (see below)
+    time: "09:00-10:30"   # its time on that day in the Calendar (see below)
     steps:                # checklist inside the task
       - text: Install the prerequisites
         done: true
@@ -77,17 +77,17 @@ Free notes about the project.
 - Optional task fields (first_step, planned, done, scheduled, time, steps) are omitted when empty.
 - steps is a list of { text, done } checklist items. Ticking every step does not complete
   the task; the task's own status does that. Unknown fields on steps are kept.
-- scheduled is a date the task is planned for (set in the Week view or the task's "Plan for"
+- scheduled is a date the task is planned for (set in the Calendar or the task's "Plan for"
   field). When that day arrives (or has passed), Flow moves a To do task of an active project
   into Today by itself (status today, planned set) and removes scheduled. Tasks of paused,
   done or archived projects keep waiting with their date.
-- time is the task's slot in the Week view's time grid, written "HH:MM-HH:MM" (quoted, in
+- time is the task's slot in the Calendar's time grid, written "HH:MM-HH:MM" (quoted, in
   15-minute steps, from 00:00 to 24:00, start before end), on the task's day (its scheduled
   day, or today for a task in Today). Moves on the Board (To do, Today, Tomorrow) keep it.
   Flow removes it when the task is completed or parked, unscheduled or moved to another day in
-  the Week view (unless it is dropped on that day's hours, which gives it a new time), or planned
+  the Calendar (unless it is dropped on that day's hours, which gives it a new time), or planned
   for another day or unplanned from the task's plan menu or the weekly review. It is only used by
-  the Week view.
+  the Calendar.
 - The body (notes and ## Decisions) is free text. Flow preserves it unchanged.
 
 ## Parking lot: inbox.md
@@ -167,7 +167,7 @@ items:
 ---
 \`\`\`
 
-- Week-only items (leisure, sport, appointments) shown only in the Week view's time grid.
+- Week-only items (leisure, sport, appointments) shown only in the Calendar.
   One file per ISO week, created when the first item of that week is added; a file whose
   items were all removed stays with items: [].
 - Each item has an id (c1, c2, ... unique across all weeks), a title, a date and a time

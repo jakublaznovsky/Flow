@@ -26,7 +26,7 @@ function dropTime(d: FlowData, ref: string): Change {
   return { data: { ...d, projects: { ...d.projects, [project.slug]: project } }, changed: [projectPath(project.slug)] }
 }
 
-/** The day a task is on in the Week view: its scheduled day, or today for a Today task. */
+/** The day a task is on in the Calendar: its scheduled day, or today for a Today task. */
 const weekDayOf = (t: Task, today: ISODate): ISODate | undefined => (t.status === 'today' ? today : t.scheduled)
 
 /**

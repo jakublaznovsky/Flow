@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import App from '../App'
 import { MemoryFileStore } from '../storage/fileStore'
 import { MemorySettings } from './settings'
+import { MONTH_LIMIT, monthLimit } from './MonthView'
 
 const NOW = new Date(2026, 11, 6, 10, 0) // Sunday 2026-12-06
 const task = (id: string, title: string, status: string, more = '') =>
@@ -110,5 +111,15 @@ describe('Month view', () => {
     const { view } = await open()
     const tray = within(view).getByRole('region', { name: 'Unscheduled' })
     expect(within(tray).getByText('Set up Tauri')).toBeInTheDocument()
+  })
+})
+
+describe('monthLimit', () => {
+  it('shows every entry that fits, else one line fewer for "+N more"; unmeasured: MONTH_LIMIT', () => {
+    expect(monthLimit(3, 3)).toBe(3)
+    expect(monthLimit(2, 3)).toBe(3)
+    expect(monthLimit(4, 3)).toBe(2)
+    expect(monthLimit(9, 1)).toBe(0)
+    expect(monthLimit(9, null)).toBe(MONTH_LIMIT)
   })
 })

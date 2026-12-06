@@ -51,7 +51,8 @@ export function periodTitle(view: CalendarView, start: ISODate): string {
 /** The longest real title of a view (rendered invisibly so arrows never move). */
 export function titleSizer(view: CalendarView): string {
   if (view === 'day') return 'Wednesday 28 Sep 2026'
-  if (view === 'week') return 'Week of 28 Sep 2026 – 28 Sep 2027'
+  // Cross-year weeks are the longest: they start 26–31 Dec and end 1–6 Jan, both years written.
+  if (view === 'week') return 'Week of 28 Dec 2026 – 3 Jan 2027'
   return 'September 2026'
 }
 

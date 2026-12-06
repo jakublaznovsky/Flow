@@ -12,13 +12,17 @@ Data is Markdown files with YAML frontmatter in a user-chosen folder. See
 - `npm run dev` starts Vite on port 1420 (browser mode).
 - `npm run app:dev` runs the desktop app via Tauri.
 - `node scripts/smoke.mjs` is a Playwright smoke test with real pointer drag-and-drop
-  across Board, Week, Progress, Notes, Review, Settings (needs `npm run dev` running; writes
-  `docs/screenshot*.png`: board, dark, progress, week). jsdom cannot drive dnd-kit. Board cards are
+  across Board, Calendar, Progress, Notes, Review, Settings (needs `npm run dev` running; writes
+  `docs/screenshot*.png`: board, dark, progress, week, month). jsdom cannot drive dnd-kit. Board cards are
   dragged by their title row (the always-open checklist keeps its own pointer events). Week steps
   drop on a day's strip (`.week-col-top`) for a day without a time; calendar steps create items by
   click and drag, resize both edges, move an item to another day, drag a task strip → grid → strip
-  (checked via block aria-labels) and check no time text is visible. `FLOW_NOW=2026-11-12T10:00`
-  pins the page clock to run the weekday-dependent steps.
+  (checked via block aria-labels) and check no time text is visible. v0.4.0 steps: the seed's
+  06:00 item → "Earlier items on <Weekday>" below the strip, click → gone; Day/Week/Month titles
+  and arrows; Month drags (cell → cell, cell ↔ drawer, an item to a cell in another week, then its
+  day number → Day, time kept); Settings "Show week number" → `Week NN` / Month column; a strip
+  card held 0.8 s at `.week-board`'s right edge → next week, dropped on its Monday.
+  `FLOW_NOW=2026-12-10T10:00` pins the page clock to run the weekday-dependent steps.
 
 ## Structure
 
@@ -29,8 +33,10 @@ Data is Markdown files with YAML frontmatter in a user-chosen folder. See
   `review-week` (weekly review files, focus project), `plan` (apply Claude's suggested tasks).
   v0.2.3: `moveStep` (steps.ts) reorders a task's checklist; `src/ui/stepDrop.ts` has the pure
   `handleStepDrop` and `stepIds` used by the Checklist in Card.tsx.
-  v0.3.0: `timeblock` (`HH:MM-HH:MM` parse/format, 15-min snap, 07:00–24:00 clamp, overlap
-  lanes), `calendar` (week-only items CRUD incl. cross-week move, `setTaskTime`, `splitByTime`).
+  v0.3.0: `timeblock` (`HH:MM-HH:MM` parse/format, 15-min snap, 00:00–24:00 clamp since v0.4.0,
+  overlap lanes), `calendar` (week-only items CRUD incl. cross-week move, `setTaskTime`, `splitByTime`).
+  v0.4.0: `period` (day/week/month `periodStart`/`periodDates`, `offsetForMonth`, titles,
+  `titleSizer`, `centreLabel`, ISO `weekNumber`, `monthCell` ordering/overflow); `schedule.periodPlan`.
   v0.2.1: `boardColumns` puts To do tasks scheduled for tomorrow in the Tomorrow column (not in
   To do); `parkTask` (inbox.ts) turns a task dropped on the Parking lot into an inbox item.
 - `src/storage/` Markdown/frontmatter parsing, `FileStore` interface (`MemoryFileStore`,
@@ -38,7 +44,7 @@ Data is Markdown files with YAML frontmatter in a user-chosen folder. See
 - `src/ai/` Claude client (`claude.ts`, lazy-loaded `@anthropic-ai/sdk`), prompt builders
   (`prompts.ts`) and the dev-only canned client (`fake.ts`).
 - `src/ui/` React components (Board, Column, Card, quick capture, folder setup) and `useFlow`.
-  Board.tsx is the shell; views: `BoardView`, `WeekView`, `ProgressView`, `NotesView`,
+  Board.tsx is the shell; views: `BoardView`, `WeekView` (the Calendar), `ProgressView`, `NotesView`,
   `WeeklyReview`, `SettingsPanel`; plus `DoneBar` (Done under the columns), `useStoredFlag` (boolean
   local settings), `Sidebar`, `ProjectHeader`, `NotesPanel`, `PlanMenu` (calendar
   menu on To do/Tomorrow/Today cards: scheduleTask), `FocusBar` +
@@ -47,7 +53,10 @@ Data is Markdown files with YAML frontmatter in a user-chosen folder. See
   grids, pointer gestures: move/resize/create, keys, title inputs), `CalendarBlock` (one block,
   `HOUR_PX`), pure `calendarDrop` (`dropTask`, `dropItem`, `createItem`, block math, `blockLabel`);
   `edgeScroll` (grid auto-scroll only inside `.week-cal`, top band below the sticky strips, rAF loop
-  while held in a band); WeekView is lazy-loaded inside `QuietBoundary` (a failure → issue log, renders nothing).
+  while held in a band); WeekView is lazy-loaded inside `QuietBoundary` (a failure → issue log
+  'calendar view', renders nothing). v0.4.0: `MonthView` (6×7 cells, `monthLimit`/cell fit),
+  `offscreen` (`hiddenBlocks`, `OffscreenHints`), `edgePage` (`edgeSide`, `useEdgePaging`),
+  `useStoredChoice` (string local settings: `calendarView`).
 - `src/shortcut.ts` idempotent global-shortcut registration (injected plugin functions).
 - `tauri-plugin-persisted-scope` (lib.rs, after fs) persists folder access granted via the folder
   picker, so a Flow folder outside `$HOME` (e.g. on D:) is reopened after a restart without asking.
@@ -88,7 +97,7 @@ Data is Markdown files with YAML frontmatter in a user-chosen folder. See
 - Decisions are `- YYYY-MM-DD: <text>` lines, last in the `## Decisions` section of the project body.
 - Promotion is active-only: To do tasks with `scheduled <= today` in active projects move to Today
   on load/date change and lose `scheduled`; paused/done/archived projects keep their date.
-- Week view drops (v0.2.5, `handleWeekDrop`): To do, In Today and done entries (task still in an
+- Calendar drops (v0.2.5, `handleWeekDrop`): To do, In Today and done entries (task still in an
   active project) all drag. Future day: reopen if done, then `scheduleTask`. Today's column:
   `moveTask(today)`. Past day: `completeOn` (tasks.ts) = done that day, `scheduled` cleared,
   snapshot `extra: {}` on that day (no duplicate), removed from the previous done day; planned lists
@@ -98,28 +107,32 @@ Data is Markdown files with YAML frontmatter in a user-chosen folder. See
   then `FileStore.remove`s the original (never if the copy failed; failures → one log line, project
   stays); only then `deleteProject` (projects.ts) drops it from FlowData. Days/inbox untouched;
   focus filter and lastProject cleared. loadFlow never reads `deleted/`.
-- Week header (v0.2.9): WeekView portals its header (group "Week navigation": h2 title + ‹ This week ›)
-  into the top bar's left `header-slot` (Board.tsx `headerSlot`), on the search box's row; other
-  views' top bar is unchanged. The title is a button (aria-haspopup="dialog") inside the h2; its text shares a
-  grid cell with an invisible sizer (`TITLE_SIZER`, tabular digits) so ‹ This week › never move. It
+- Calendar header (v0.2.9, v0.4.0): WeekView portals its header (group "Calendar navigation": h2
+  title, optional muted "Week N", ‹ centre › as 36×36 icon buttons "Previous/Next day|week|month",
+  radiogroup "Calendar view" Day/Week/Month) into the top bar's left `header-slot` (Board.tsx
+  `headerSlot`), on the search box's row; other views' top bar is unchanged. The header never
+  shrinks under its content (`.header-slot:has(> .week-head)`); the search box gives way (≥160px).
+  The title is a button (aria-haspopup="dialog") inside the h2; its text shares a grid cell with an
+  invisible sizer (`titleSizer(view)`: the longest real title, tabular digits) so the arrows never move. It
   opens `MonthPicker` (dialog "Choose month": year with ↑ Previous year / ↓ Next year, 4×3 months,
   aria-label "November 2026"; aria-current = month of the shown week's Sunday, `.is-today` = today's
-  month). Choosing a month shows the week containing its 1st (kept as the week `offset`). Arrows move
+  month). Choosing a month shows, in Day its 1st, in Week the week containing it, in Month that
+  month (kept as the view's `offset`). Picker classes are `month-picker-*` (never MonthView's). Arrows move
   (±1/±4, across years), Enter/Space choose, Escape/outside click close, Tab cycles; keys never reach
   app shortcuts while it is open; focus returns to the title.
 - Weekly review (v0.2.9): the card fills the main area (flex column; Back + Next together at its
   bottom-right). Step 1's seven day boxes fill the card (each list scrolls inside its box); step 2's
   rows are a responsive grid; steps 3–4 content is at most 900px wide.
-- Week calendar (v0.3.0): the Week tab is a 07:00–24:00 grid (hour lines, axis 7…24) under each
+- Week calendar (v0.3.0): Day and Week are a 00:00–24:00 grid (v0.4.0; hour lines, axis 0…24) under each
   day's untimed strip (tasks with a day but no time, In Today, done history). Task `time:
-  "HH:MM-HH:MM"` (quoted; 15-min multiples; 07:00 ≤ start < end ≤ 24:00) is strict (invalid → file
-  skipped) and omitted when absent; it applies to the task's Week day (`scheduled`, or today for a
+  "HH:MM-HH:MM"` (quoted; 15-min multiples; 00:00 ≤ start < end ≤ 24:00) is strict (invalid → file
+  skipped) and omitted when absent; it applies to the task's calendar day (`scheduled`, or today for a
   Today task). Week-only items live in `calendar/YYYY-Www.md` (`week`, `items: [{id, title, date,
   time}]`, strict, unknown fields kept; a date in another ISO week moves the item to that file in
   one apply; repeated item ids get new ids in memory only (`dedupeCalendarIds` on load/reload), and the
   new id is written when that file is next saved). Board moves keep the time (To do / Today /
   Tomorrow in any direction; Tomorrow moves pass `keepTime`; a Today task keeps it at rollover).
-  Only these remove it: in the Week view, unscheduling, a strip drop or a day change (except a
+  Only these remove it: in the Calendar, unscheduling, a strip drop or a day change (except a
   grid drop, which sets a new time); Plan menu / WeeklyReview rescheduling to another day or
   unscheduling; completing; parking. A block moved/resized on its own day (pointer or Alt+arrows)
   only changes its time (`placeTask` → `setTaskTime`, never the day-drop rules).
@@ -127,12 +140,32 @@ Data is Markdown files with YAML frontmatter in a user-chosen folder. See
   Click/drag on empty grid creates an item with an inline title: Enter or blur saves (blank = no
   item), Escape cancels; double-click/Enter/F2 renames, × or Delete/Backspace deletes a week-only
   item (task blocks only move/resize). Week-only items show under the project filter. The grid
-  scrolls to the current hour (this week) or 07:00 only when the view first opens. No time text
+  scrolls to the current hour (this period) or 07:00 only when the grid mounts (view opens, or Month
+  → Day/Week); paging and Day ↔ Week keep the scroll. No time text
   anywhere: a block shows its title; times exist only in its aria-label ("Swim, Thursday 18:00 to
   19:30"). Times and items never reach Board, Progress, review, AI prompts or search. dnd-kit
   drops read the real pointer position (its auto-scroll is off; the grid scrolls near its edges).
   While a block is resized or moved, `html[data-cal-gesture=resize|move]` forces one cursor
   (ns-resize / grabbing) everywhere until release or Escape (v0.3.1).
+- Calendar views (v0.4.0): sidebar tab "Calendar" (key `w`), region "Calendar"; `calendarView`
+  ('day' | 'week' | 'month', default week) and `showWeekNumber` (default off) are local app settings,
+  never in the Flow folder. Changing view keeps the anchor date (today if shown, else the period's
+  first day). Week number = ISO 8601 of the shown day / Monday, muted after the title; Month shows a
+  left column instead. Settings ends with a muted "Flow x.y.z" (`__APP_VERSION__`, Vite `define`).
+  Day = one wide column, same interactions as Week; paging ±1 day.
+  Hints (`offscreen.tsx`): per column, an up/down button ("Earlier/Later items on Thursday", no
+  time text) while a block lies wholly above/below the visible grid (up arrow sits below the sticky
+  strip); a click scrolls the nearest one into view with an hour of context; live on scroll/resize.
+  Month: 6×7 `section` cells ("Thu 10 Dec", `data-month-date`, `.is-outside/.is-today/.is-past`),
+  titles only (untimed, then by start; done struck through), as many 18px lines as fit (`monthLimit`;
+  4 before measuring) else "+N more"; the day number ("Open Thursday 10 December") and "+N more" open
+  Day. A cell is a strip target: Week drop rules, a day change removes a task's time, items keep
+  theirs; a same-day drop (incl. a done entry on its own day) is a no-op. No item creation in Month.
+  Edge paging (`edgePage.ts`): during a dnd-kit drag or a grid block move (never resize/create),
+  the pointer within 40px of `.week-board`'s left/right edge or past it (only within its height)
+  pages after 700 ms and again every 700 ms; `.cal-edge.is-prev/.is-next` accent band; drag data is
+  kept from drag start (paging may unmount the source); paging applies nothing; the drop lands
+  where released and the view stays there; Escape cancels the drag but keeps the paged period.
 - Tomorrow column = no new state: it is `scheduled === today + 1`. Drops onto it schedule tomorrow
   (Done tasks reopen first); Tomorrow → To do clears the date.
 - Promoting a Parking lot item (v0.2.8): dropping it on To do / Today / Tomorrow / the Done bar
@@ -172,5 +205,5 @@ Data is Markdown files with YAML frontmatter in a user-chosen folder. See
   real columns (the Done bar does not count and can be hidden on its own), never in the Flow
   folder. Hidden columns' data and promotion are unchanged. Hiding `done` hides the Done bar.
 - `doneBarOpen` and `weekTrayOpen` (booleans, default true) in local app settings remember whether
-  the Done bar and the Week view's Unscheduled drawer (full width, above the days) are open.
+  the Done bar and the Calendar's Unscheduled drawer (full width, above the days/month) are open.
 - Browser seed data in `src/main.tsx` is generated relative to today's local date.

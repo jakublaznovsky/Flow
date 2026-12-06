@@ -10,7 +10,7 @@ import type { Change, FlowData, ISODate } from '../model/types'
  * pointer and call these.
  */
 
-/** Where a task lands in the Week view. */
+/** Where a task lands in the Calendar. */
 export type WeekTarget =
   | { kind: 'unscheduled' }
   | { kind: 'strip'; date: ISODate }
@@ -84,7 +84,7 @@ function seq(d: FlowData, ...steps: ((d: FlowData) => Change)[]): Change {
 }
 
 /**
- * A task dropped in the Week view, as one Change:
+ * A task dropped in the Calendar, as one Change:
  * - `unscheduled` → an undated To do task (no time);
  * - a past day (strip or grid) → done that day (`completeOn`, no time);
  * - today → Today (`moveTask`, a done task reopens), then the grid's time or, on the strip, no time;
@@ -115,7 +115,7 @@ export function dropTask(d: FlowData, ref: string, target: WeekTarget, today: IS
 /**
  * A task block moved or resized in the grid (pointer or Alt+arrows), from day `from` to `to`. On
  * the same day only its time changes (`setTaskTime`, never the day-drop rules: on a past day those
- * would complete it); on another day the Week drop rules apply (`dropTask`).
+ * would complete it); on another day the calendar drop rules apply (`dropTask`).
  */
 export function placeTask(d: FlowData, ref: string, from: ISODate, to: ISODate, block: TimeBlock, today: ISODate): Change {
   if (from !== to) return dropTask(d, ref, { kind: 'grid', date: to, block }, today)

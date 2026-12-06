@@ -28,17 +28,24 @@ of the Claude buttons (see below).
 - **Checklists.** Break a task into steps, right on the card: its steps are always visible, with a
   small "Add step" line and `2/5` next to the title. Drag a step by its grip to reorder it (or
   focus the grip and press Alt+Up / Alt+Down).
-- **Plan your week.** The **Week** view is a calendar: seven days side by side, hours 7 to 24
-  down the side, with a thin line at every hour. An Unscheduled drawer sits across the top (it
-  folds away). At the top of each day is a strip for tasks that have a day but no hour, and what
-  you finished that day. Drag a task into the hours to give it a time; stretch it from its top or
-  bottom edge to make it longer or shorter; drag it back to the strip to drop the time. Moving the
-  task around the Board keeps its time. Moving it to another day in the Week view or its plan
-  menu, unscheduling, parking or finishing it removes the time. Click or drag on an empty spot
-  to add your own item, like a swim or a dentist visit. It lives only in the Week view:
-  double-click to rename it, × to delete it. No times are written anywhere; where a block sits
-  shows its time. When a planned day comes, the task moves to Today by itself. Dropping
-  a task on a past day marks it done that day. Click the week title to jump to any month and year.
+- **Calendar.** The **Calendar** tab shows your plans as a **Day**, **Week** or **Month** (switch
+  at the top; Flow remembers your choice). Day and Week show the whole day, 0 to 24, with a thin
+  line at every hour; they open at the current hour, or at 7 in the morning for another week. An
+  Unscheduled drawer sits across the top (it folds away). At the top of each day is a strip for
+  tasks that have a day but no hour, and what you finished that day. Drag a task into the hours
+  to give it a time; stretch it from its top or bottom edge to make it longer or shorter; drag it
+  back to the strip to drop the time. Moving the task around the Board keeps its time. Moving it
+  to another day in the Calendar or its plan menu, unscheduling, parking or finishing it removes
+  the time. Click or drag on an empty spot to add your own item, like a swim or a dentist visit.
+  It lives only in the Calendar: double-click to rename it, × to delete it. No times are written
+  anywhere; where a block sits shows its time. When something is scrolled out of sight above or
+  below, a small arrow at the top or bottom of that day takes you to it.
+  Month shows six weeks of days with the titles of what is planned; a busy day shows "+3 more",
+  and clicking a day's number opens it in Day. Drag tasks and your own items from day to day
+  there too (your items keep their time). While dragging, hold the pointer at the left or right
+  edge for a moment to turn to the previous or next day, week or month. When a planned day comes,
+  the task moves to Today by itself. Dropping a task on a past day marks it done that day. Click
+  the title to jump to any month and year.
 - **Weekly review.** A short guided review: what you finished, what is unfinished (keep, push to
   next week, send back or delete), a project to focus on next week, and a few words of reflection.
   It is saved in your folder and the chosen project gets a star in the sidebar next week.
@@ -48,7 +55,9 @@ of the Claude buttons (see below).
 - **Claude built in (optional).** See the section below.
 - **Light and dark** theme, following your system.
 
-![Week view](docs/screenshot-week.png)
+![Calendar, Week view](docs/screenshot-week.png)
+
+![Calendar, Month view](docs/screenshot-month.png)
 
 ![Progress view](docs/screenshot-progress.png)
 
@@ -63,7 +72,7 @@ They work when you are not typing in a text field.
 | `/` | Search tasks |
 | `n` | New task in To do |
 | `b` | Board |
-| `w` | Week |
+| `w` | Calendar |
 | `p` | Progress |
 | `o` | Notes |
 | `r` | Weekly review |
@@ -96,8 +105,12 @@ a key you can still press **Copy AI review** and paste the text into any AI your
 
 - **Board columns:** tick the columns you want on the board (Parking lot, To do, Today, Tomorrow,
   Done — unticking Done hides the Done bar). Hidden columns keep their cards; the others share the
-  width. One of the four columns always stays. The choice, and whether the Done bar and the Week view's Unscheduled
-  drawer are open, is kept in Flow's own settings on this computer, not in your Flow folder.
+  width. One of the four columns always stays. The choice, and whether the Done bar and the
+  Calendar's Unscheduled drawer are open, is kept in Flow's own settings on this computer, not in
+  your Flow folder.
+- **Calendar:** tick **Show week number** to see "Week 50" after the title in Day and Week, and a
+  narrow column of week numbers (ISO 8601) in Month. Kept on this computer only.
+- At the bottom, a quiet line shows which version of Flow you have (for example "Flow 0.4.0").
 - **Quick capture:** in the desktop app, Settings shows whether Ctrl+Shift+Space is working. If
   another app already uses that shortcut, it says so there (details in `flow-issues.log`).
 
@@ -172,7 +185,7 @@ Flow/
                      YAML header, project notes and decisions below
   days/YYYY-MM-DD.md what you planned and finished each day, plus focus sessions
   reviews/YYYY-Www.md one file per weekly review
-  calendar/YYYY-Www.md your own Week items (swim, dentist…), one file per week
+  calendar/YYYY-Www.md your own Calendar items (swim, dentist…), one file per week
   deleted/           deleted projects (move a file back to projects/ to restore it)
   flow-issues.log    files Flow could not read (Flow never overwrites them)
 ```

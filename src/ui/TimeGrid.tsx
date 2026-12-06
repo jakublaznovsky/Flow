@@ -105,7 +105,7 @@ export function useGridGestures({ apply, today, scroller, pager }: {
   })
   useEffect(() => () => cleanup.current?.(), [])
 
-  /** A block's new time on a day: a task only retimed on its own day (else the Week drop rules), items moved/retimed. */
+  /** A block's new time on a day: a task only retimed on its own day (else the calendar drop rules), items moved/retimed. */
   const place = useCallback((src: BlockData, date: ISODate, block: TimeBlock) => {
     if (src.kind === 'task') apply((d) => placeTask(d, src.id, src.date, date, block, today))
     else apply((d) => dropItem(d, src.id, date, block))

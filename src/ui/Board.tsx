@@ -404,7 +404,7 @@ export default function Board({ store, settings, now, onReady, ai, shortcut, dic
               onToggleDone={toggleDone}
             />
           ) : view === 'week' ? (
-            <QuietBoundary onError={(e) => void logIssue(store, 'week view', `could not be shown: ${e instanceof Error ? e.message : String(e)}`)}>
+            <QuietBoundary onError={(e) => void logIssue(store, 'calendar view', `could not be shown: ${e instanceof Error ? e.message : String(e)}`)}>
               <Suspense fallback={null}><WeekView flow={flow} view={calendarView} onView={setCalendarView} showWeekNumber={showWeekNumber} trayOpen={trayOpen} onToggleTray={toggleTray} headerSlot={headerSlot} now={clock} /></Suspense>
             </QuietBoundary>
           ) : view === 'notes' ? (
