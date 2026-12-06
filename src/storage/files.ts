@@ -66,7 +66,7 @@ function optDate(v: unknown, what: string): ISODate | undefined {
   return v
 }
 
-/** Strict "HH:MM-HH:MM" (15-minute steps, 07:00-24:00): anything else fails the file. */
+/** Strict "HH:MM-HH:MM" (15-minute steps, 00:00-24:00): anything else fails the file. */
 function strictTime(v: unknown, what: string): string {
   if (typeof v !== 'string') throw new Error(`${what} must be text like "09:00-10:30"`)
   parseTime(v)

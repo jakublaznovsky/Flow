@@ -271,7 +271,11 @@ try {
   await drag(page, weekCard, strip(dayCol)) // the strip: the day without a time
   await strip(dayCol).getByText(weekTitle).waitFor({ timeout: 3000 })
   // Screenshot from 08:00 down, so the seed's timed tasks and week-only items show.
-  await week.locator('.week-cal').evaluate((el) => { el.scrollTop = 48 })
+  await week.locator('.week-cal').evaluate((el) => {
+    const grid = el.querySelector('.cal-day')
+    const strip = el.querySelector('.week-col-top')
+    el.scrollTop += grid.getBoundingClientRect().top + 8 * 48 - strip.getBoundingClientRect().bottom
+  })
   await page.waitForTimeout(800)
   await shot(page, 'screenshot-week.png')
   console.log(`ok: "${weekTitle}" scheduled for ${target}${nextWeek ? ' (next week)' : ''}`)
@@ -336,11 +340,11 @@ try {
       await cal.evaluate((el, [date, min]) => {
         const grid = el.querySelector(`[data-grid-date="${date}"]`)
         const strip = grid.closest('.week-col').querySelector('.week-col-top')
-        const y = grid.getBoundingClientRect().top + ((min - 420) / 60) * 48
+        const y = grid.getBoundingClientRect().top + (min / 60) * 48
         el.scrollTop += y - (strip.getBoundingClientRect().bottom + 120)
       }, [await dateOf(i), min])
       const g = await cols.nth(i).locator('.cal-day').boundingBox()
-      return { x: g.x + g.width * dx, y: g.y + ((min - 420) / 60) * 48 }
+      return { x: g.x + g.width * dx, y: g.y + (min / 60) * 48 }
     }
     const block = (title) => week.locator('.cal-block').filter({ has: page.locator(`.cal-block-body[aria-label^="${title}, "]`) })
     const label = async (title) => block(title).locator('.cal-block-body').getAttribute('aria-label')
@@ -429,13 +433,13 @@ try {
       const date = await dateOf(i)
       await cal.evaluate((el) => { el.scrollTop = 0 })
       const c = await card.boundingBox()
-      p = await at(i, 7 * 60 + 20)
+      p = await at(i, 20)
       await page.mouse.move(c.x + c.width / 2, c.y + c.height / 2)
       await page.mouse.down()
       await page.mouse.move(p.x, p.y, { steps: 14 })
       await page.waitForTimeout(100)
       await page.mouse.up()
-      await expectLabel(t, `${weekday(date)} 07:15 to 08:15`, `task "${t}" dragged from its strip into the grid`)
+      await expectLabel(t, `${weekday(date)} 00:15 to 01:15`, `task "${t}" dragged from its strip into the grid`)
       if (await cols.nth(i).locator('.week-strip li', { hasText: t }).count()) fail(`"${t}" is still in the strip after the grid drop`)
       await page.waitForTimeout(100)
       const b = await block(t).locator('.cal-block-body').boundingBox()

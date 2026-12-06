@@ -6,7 +6,7 @@ import type { Change, FlowData, ISODate } from '../model/types'
 
 /**
  * Pure Week-calendar handlers: where a drop, drag or key press puts a block (snapped to 15 minutes,
- * inside 07:00–24:00, at least 15 minutes) and the Change it makes. The components only measure the
+ * inside 00:00–24:00, at least 15 minutes) and the Change it makes. The components only measure the
  * pointer and call these.
  */
 
@@ -59,9 +59,14 @@ const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frida
 const hhmm = (min: number) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`
 
 /** Screen-reader label (the only place a time is written out): "Swim, Thursday 18:00 to 19:30". */
-export function blockLabel(title: string, date: ISODate, b: TimeBlock): string {
+/** The full weekday name of a date ("Thursday"). */
+export function weekdayName(date: ISODate): string {
   const [y, m, d] = date.split('-').map(Number)
-  return `${title}, ${WEEKDAYS[new Date(y, m - 1, d).getDay()]} ${hhmm(b.start)} to ${hhmm(b.end)}`
+  return WEEKDAYS[new Date(y, m - 1, d).getDay()]
+}
+
+export function blockLabel(title: string, date: ISODate, b: TimeBlock): string {
+  return `${title}, ${weekdayName(date)} ${hhmm(b.start)} to ${hhmm(b.end)}`
 }
 
 const none = (d: FlowData): Change => ({ data: d, changed: [] })

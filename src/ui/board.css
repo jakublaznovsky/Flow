@@ -685,7 +685,7 @@ input.quick-capture, input.quick-capture:focus {
 /* ---------- Week calendar (time grid) ---------- */
 /*
  * One scroller: the axis plus 7 day columns. Each column is a subgrid (row 1: header + untimed strip,
- * sticky; row 2: the 07:00–24:00 grid), so every day's 07:00 line sits at the same height.
+ * sticky; row 2: the 00:00–24:00 grid), so every day's hour lines sit at the same heights.
  * --hour-px is set inline from HOUR_PX (CalendarBlock.tsx).
  */
 .week-cal {
@@ -697,7 +697,7 @@ input.quick-capture, input.quick-capture:focus {
 }
 .week-view.is-day .week-cal { grid-template-columns: 26px minmax(0, 1fr); }
 .week-cal-corner { grid-column: 1; grid-row: 1; position: sticky; top: 0; z-index: 4; background: var(--bg); }
-.cal-axis { grid-column: 1; grid-row: 2; position: relative; height: calc(17 * var(--hour-px)); margin: 10px 0 14px; }
+.cal-axis { grid-column: 1; grid-row: 2; position: relative; height: calc(24 * var(--hour-px)); margin: 10px 0 14px; }
 .cal-hour {
   position: absolute; right: 3px; transform: translateY(-50%); font-size: 11px; line-height: 1;
   color: var(--text-muted); font-variant-numeric: tabular-nums;
@@ -723,6 +723,24 @@ input.quick-capture, input.quick-capture:focus {
   background-size: 100% var(--hour-px); box-shadow: 0 1px 0 var(--cal-line);
 }
 .cal-day.is-over { background-color: color-mix(in srgb, var(--accent) 6%, transparent); }
+/*
+ * Off-screen hints (offscreen.ts): a layer over the whole day grid whose arrows stick to the top of
+ * the visible grid (just below the sticky strip row, `top` set inline) and to the scroller's bottom.
+ */
+.cal-hints {
+  position: absolute; inset: 0; z-index: 6; pointer-events: none;
+  display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+}
+.cal-hint {
+  position: sticky; pointer-events: auto; width: 26px; height: 18px; margin: 3px 0; padding: 0;
+  display: grid; place-items: center; cursor: pointer; color: var(--text-muted);
+  background: color-mix(in srgb, var(--surface) 92%, transparent); border: 1px solid var(--border-strong);
+  border-radius: 999px; box-shadow: var(--shadow-sm);
+  transition: color var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+.cal-hint.is-down { bottom: 4px; margin-top: auto; }
+.cal-hint:hover { color: var(--accent-text); background: var(--surface-hover); }
+.cal-hint:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 .cal-block { position: absolute; z-index: 1; padding: 1px 2px 1px 1px; min-width: 0; }
 .cal-block-body {

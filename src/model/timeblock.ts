@@ -1,16 +1,18 @@
 /** A time span on one day, in minutes from 00:00 (end exclusive). Stored in files as "HH:MM-HH:MM". */
 export interface TimeBlock { start: number; end: number }
 
-/** The Week grid runs 07:00-24:00; everything snaps to 15 minutes; new blocks are 1 hour. */
-export const GRID_START = 7 * 60
+/** The time grid runs 00:00-24:00; everything snaps to 15 minutes; new blocks are 1 hour. */
+export const GRID_START = 0
 export const GRID_END = 24 * 60
 export const SNAP = 15
 export const DEFAULT_BLOCK = 60
+/** Where the grid opens for a period other than the current one: 07:00. */
+export const DEFAULT_SCROLL_MIN = 7 * 60
 
 const TIME_RE = /^(\d{2}):(\d{2})-(\d{2}):(\d{2})$/
 
 /**
- * Strict parse of "HH:MM-HH:MM": 15-minute multiples, 07:00 <= start < end <= 24:00.
+ * Strict parse of "HH:MM-HH:MM": 15-minute multiples, 00:00 <= start < end <= 24:00.
  * Throws on anything else (a file with such a value fails to parse).
  */
 export function parseTime(s: string): TimeBlock {
@@ -20,7 +22,7 @@ export function parseTime(s: string): TimeBlock {
   if (m1 > 59 || m2 > 59) throw new Error(`time ${s} has invalid minutes`)
   const block = { start: h1 * 60 + m1, end: h2 * 60 + m2 }
   if (block.start % SNAP !== 0 || block.end % SNAP !== 0) throw new Error(`time ${s} must use 15-minute steps`)
-  if (block.start < GRID_START || block.end > GRID_END) throw new Error(`time ${s} must be between 07:00 and 24:00`)
+  if (block.start < GRID_START || block.end > GRID_END) throw new Error(`time ${s} must be between 00:00 and 24:00`)
   if (block.start >= block.end) throw new Error(`time ${s} must end after it starts`)
   return block
 }
@@ -55,13 +57,13 @@ export function clampBlock(b: TimeBlock): TimeBlock {
   return { start, end: start + length }
 }
 
-/** A new block of `length` minutes starting at the (snapped) position, shifted to fit 07:00-24:00. */
+/** A new block of `length` minutes starting at the (snapped) position, shifted to fit 00:00-24:00. */
 export function placeAt(startMin: number, length: number = DEFAULT_BLOCK): TimeBlock {
   const start = snap(startMin)
   return clampBlock({ start, end: start + length })
 }
 
-/** Pixel offset from the top of the grid (07:00) for a time, given the height of one hour. */
+/** Pixel offset from the top of the grid (00:00) for a time, given the height of one hour. */
 export function minutesToY(min: number, pxPerHour: number): number {
   return ((min - GRID_START) / 60) * pxPerHour
 }

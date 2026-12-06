@@ -41,7 +41,8 @@ describe('block math', () => {
   it('a click gives a 1-hour block in the 15-minute slot clicked, shifted up near midnight', () => {
     expect(clickBlock(9 * 60 + 10)).toEqual({ start: 540, end: 600 })
     expect(clickBlock(23 * 60 + 40)).toEqual({ start: 1380, end: 1440 })
-    expect(clickBlock(6 * 60)).toEqual({ start: 420, end: 480 })
+    expect(clickBlock(6 * 60)).toEqual({ start: 360, end: 420 })
+    expect(clickBlock(-10)).toEqual({ start: 0, end: 60 })
   })
 
   it('a drag spans the slots it covers, in either direction, at least 15 minutes, inside the grid', () => {
@@ -49,21 +50,24 @@ describe('block math', () => {
     expect(spanBlock(10 * 60 + 20, 9 * 60 + 5)).toEqual({ start: 540, end: 630 })
     expect(spanBlock(600, 600)).toEqual({ start: 600, end: 615 })
     expect(spanBlock(1430, 1500)).toEqual({ start: 1425, end: 1440 })
-    expect(spanBlock(300, 450)).toEqual({ start: 420, end: 450 })
+    expect(spanBlock(300, 450)).toEqual({ start: 300, end: 450 })
+    expect(spanBlock(-30, 20)).toEqual({ start: 0, end: 30 })
   })
 
   it('a strip drop gives a 1-hour block from the 15-minute slot under the pointer, shifted up before 24:00', () => {
     expect(stripDropBlock(14 * 60 + 5)).toEqual({ start: 840, end: 900 })
     expect(stripDropBlock(14 * 60 + 14)).toEqual({ start: 840, end: 900 })
-    expect(stripDropBlock(6 * 60)).toEqual({ start: 420, end: 480 })
+    expect(stripDropBlock(6 * 60)).toEqual({ start: 360, end: 420 })
+    expect(stripDropBlock(-5)).toEqual({ start: 0, end: 60 })
     expect(stripDropBlock(23 * 60 + 30)).toEqual({ start: 1380, end: 1440 })
   })
 
-  it('moving keeps the length, snaps and clamps to 07:00–24:00', () => {
+  it('moving keeps the length, snaps and clamps to 00:00–24:00', () => {
     const b = { start: 600, end: 690 }
     expect(moveBlock(b, 13 * 60 + 7)).toEqual({ start: 780, end: 870 })
     expect(moveBlock(b, 23 * 60)).toEqual({ start: 1350, end: 1440 })
-    expect(moveBlock(b, 5 * 60)).toEqual({ start: 420, end: 510 })
+    expect(moveBlock(b, 5 * 60)).toEqual({ start: 300, end: 390 })
+    expect(moveBlock(b, -40)).toEqual({ start: 0, end: 90 })
   })
 
   it('resizing moves one edge, snapped, keeping at least 15 minutes and inside the grid', () => {
@@ -73,7 +77,8 @@ describe('block math', () => {
     expect(resizeBlock(b, 'bottom', 1500)).toEqual({ start: 600, end: 1440 })
     expect(resizeBlock(b, 'top', 9 * 60 + 24)).toEqual({ start: 570, end: 660 })
     expect(resizeBlock(b, 'top', 700)).toEqual({ start: 645, end: 660 })
-    expect(resizeBlock(b, 'top', 100)).toEqual({ start: 420, end: 660 })
+    expect(resizeBlock(b, 'top', 100)).toEqual({ start: 105, end: 660 })
+    expect(resizeBlock(b, 'top', -50)).toEqual({ start: 0, end: 660 })
   })
 
   it('keyboard nudges: Alt+arrows move 15 minutes, with Shift the end changes', () => {
@@ -82,7 +87,8 @@ describe('block math', () => {
     expect(nudgeBlock(b, 'down', false)).toEqual({ start: 615, end: 675 })
     expect(nudgeBlock(b, 'up', true)).toEqual({ start: 600, end: 645 })
     expect(nudgeBlock(b, 'down', true)).toEqual({ start: 600, end: 675 })
-    expect(nudgeBlock({ start: 420, end: 480 }, 'up', false)).toEqual({ start: 420, end: 480 })
+    expect(nudgeBlock({ start: 420, end: 480 }, 'up', false)).toEqual({ start: 405, end: 465 })
+    expect(nudgeBlock({ start: 0, end: 60 }, 'up', false)).toEqual({ start: 0, end: 60 })
     expect(nudgeBlock({ start: 1380, end: 1440 }, 'down', false)).toEqual({ start: 1380, end: 1440 })
     expect(nudgeBlock({ start: 600, end: 615 }, 'up', true)).toEqual({ start: 600, end: 615 })
     expect(nudgeBlock({ start: 600, end: 1440 }, 'down', true)).toEqual({ start: 600, end: 1440 })

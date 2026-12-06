@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import {
   DndContext, DragOverlay, PointerSensor, useSensor, useSensors,
@@ -13,10 +13,11 @@ import {
 } from '../model/period'
 import { periodPlan, type WeekDay } from '../model/schedule'
 import { findTask } from '../model/tasks'
-import { GRID_START, minutesToY, parseTime, type TimeBlock } from '../model/timeblock'
+import { DEFAULT_SCROLL_MIN, GRID_START, minutesToY, parseTime, type TimeBlock } from '../model/timeblock'
 import type { CalendarItem, ISODate } from '../model/types'
 import { HOUR_PX, type BlockData } from './CalendarBlock'
-import { dropTask, stripDropBlock, type WeekTarget } from './calendarDrop'
+import { dropTask, stripDropBlock, weekdayName, type WeekTarget } from './calendarDrop'
+import { OffscreenHints } from './offscreen'
 import MonthPicker from './MonthPicker'
 import { DayGrid, hitAt, minutesAt, TimeAxis, useGridGestures, type Gestures, type Over } from './TimeGrid'
 import type { useFlow } from './useFlow'
@@ -143,10 +144,14 @@ interface DayProps {
   over: Over
   g: Gestures
   incoming: { title: string; color?: string; block: TimeBlock } | null
+  scroller: RefObject<HTMLElement | null>
 }
 
-/** A day: header and untimed strip on top (they stay in view), its 07:00–24:00 grid below. */
-function DayColumn({ day, today, items, movable, over, g, incoming }: DayProps) {
+/**
+ * A day: header and untimed strip on top (they stay in view), its 00:00–24:00 grid below, with
+ * arrows to blocks scrolled out of view.
+ */
+function DayColumn({ day, today, items, movable, over, g, incoming, scroller }: DayProps) {
   const past = day.date < today
   const isToday = day.date === today
   const p = dayParts(day.date)
@@ -154,6 +159,7 @@ function DayColumn({ day, today, items, movable, over, g, incoming }: DayProps) 
   const inToday = splitByTime(day.inToday)
   const stripOver = over?.kind === 'strip' && over.date === day.date
   const isOver = stripOver || (over?.kind === 'grid' && over.date === day.date)
+  const blocks = dayBlocks([...day.scheduled, ...day.inToday], items, day.date)
   return (
     <section
       aria-label={`${p.weekday} ${p.day} ${p.month}`}
@@ -164,10 +170,9 @@ function DayColumn({ day, today, items, movable, over, g, incoming }: DayProps) 
         date={day.date} header={<header><h3>{p.weekday} {p.day}</h3></header>}
         scheduled={scheduled.untimed} inToday={inToday.untimed} done={day.done} movable={movable} pointerOver={stripOver}
       />
-      <DayGrid
-        date={day.date} g={g} incoming={incoming}
-        blocks={dayBlocks([...day.scheduled, ...day.inToday], items, day.date)}
-      />
+      <DayGrid date={day.date} g={g} incoming={incoming} blocks={blocks}>
+        <OffscreenHints scroller={scroller} blocks={blocks.map((b) => b.block)} weekday={weekdayName(day.date)} pxPerHour={HOUR_PX} />
+      </DayGrid>
     </section>
   )
 }
@@ -274,9 +279,10 @@ export default function WeekView({
     }
   }, [isDragging, edge.update, edge.stop])
 
-  // On open: the current hour (one hour of context above it) this week, 07:00 otherwise. The
-  // strips stay on top (sticky), so the hour lands just below them.
-  const hasData = data !== null
+  // When the grid first appears (the view opens, or Month switches to Day/Week): the current hour
+  // (one hour of context above it) in the current period, 07:00 otherwise. The strips stay on top
+  // (sticky), so the hour lands just below them.
+  const hasGrid = data !== null && view !== 'month'
   const nowRef = useRef(now)
   nowRef.current = now
   useLayoutEffect(() => {
@@ -284,13 +290,13 @@ export default function WeekView({
     if (!el) return
     const t = nowRef.current()
     const thisPeriod = offset === 0
-    const minute = thisPeriod ? Math.max(GRID_START, (t.getHours() - 1) * 60) : GRID_START
+    const minute = thisPeriod ? Math.max(GRID_START, (t.getHours() - 1) * 60) : DEFAULT_SCROLL_MIN
     const firstGrid = el.querySelector<HTMLElement>('.cal-day')
     const top = el.querySelector<HTMLElement>('.week-col-top')
     const gridTop = firstGrid ? firstGrid.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop : 0
     el.scrollTop = minute === GRID_START ? 0 : Math.max(0, gridTop - (top?.offsetHeight ?? 0) + minutesToY(minute, HOUR_PX))
-    // Only when the view opens: moving between periods keeps the scroll position.
-  }, [hasData])
+    // Only when the grid appears: paging between periods, Day ↔ Week and data reloads keep the position.
+  }, [hasGrid])
 
   if (!data) return null
 
@@ -362,7 +368,7 @@ export default function WeekView({
             {plan.days.map((day) => (
               <DayColumn
                 key={day.date} day={day} today={today} items={itemsOn(data, day.date)} movable={movable}
-                over={over} g={g} incoming={incoming(day.date)}
+                over={over} g={g} incoming={incoming(day.date)} scroller={scroller}
               />
             ))}
           </div>

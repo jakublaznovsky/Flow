@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from 'react'
 import { deleteCalendarItem, updateCalendarItem } from '../model/calendar'
 import { GRID_END, GRID_START, layoutLanes, minutesToY, yToMinutes, type TimeBlock } from '../model/timeblock'
 import type { Change, FlowData, ISODate } from '../model/types'
@@ -15,7 +15,7 @@ export type Over = WeekTarget | null
 
 const HOURS = Array.from({ length: (GRID_END - GRID_START) / 60 + 1 }, (_, i) => GRID_START / 60 + i)
 
-/** The hour numbers (7 … 24) left of the days, each on its hour line. */
+/** The hour numbers (0 … 24) left of the days, each on its hour line. */
 export function TimeAxis() {
   return (
     <div className="cal-axis" aria-hidden="true">
@@ -229,13 +229,15 @@ interface DayGridProps {
   g: Gestures
   /** A task dragged in from a strip or the drawer (dnd-kit), where it would land on this day. */
   incoming?: { title: string; color?: string; block: TimeBlock } | null
+  /** Extra content positioned over the whole grid (the off-screen hints). */
+  children?: ReactNode
 }
 
 /**
- * One day's 07:00–24:00 grid: hour lines, its blocks (overlaps side by side), the ghost of a block
+ * One day's 00:00–24:00 grid: hour lines, its blocks (overlaps side by side), the ghost of a block
  * being dragged here, and the new-item input. Empty grid starts a new week-only item.
  */
-export function DayGrid({ date, blocks, g, incoming }: DayGridProps) {
+export function DayGrid({ date, blocks, g, incoming, children }: DayGridProps) {
   const resize = g.gesture?.kind === 'resize' ? g.gesture : null
   const shown = blocks.map((b) => (resize && resize.src.id === b.id && resize.src.kind === b.kind ? { ...b, block: resize.block } : b))
   const lanes = layoutLanes(shown.map((b) => ({ id: `${b.kind}:${b.id}`, start: b.block.start, end: b.block.end })))
@@ -270,6 +272,7 @@ export function DayGrid({ date, blocks, g, incoming }: DayGridProps) {
           <TitleInput label="New item title" onDone={(t) => g.onDraftDone(t)} />
         </div>
       )}
+      {children}
     </div>
   )
 }

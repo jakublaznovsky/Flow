@@ -333,13 +333,14 @@ describe('task time', () => {
     expect(p.tasks[0].extra).toEqual({})
     expect(serializeProject(p)).toContain('    scheduled: 2026-11-06\n    time: "09:00-10:30"\n')
     expect(parseProject('p', withTask('    time: 23:00-24:00\n'), today).tasks[0].time).toBe('23:00-24:00')
+    expect(parseProject('p', withTask('    time: "05:00-06:00"\n'), today).tasks[0].time).toBe('05:00-06:00')
   })
   it('omits time when absent', () => {
     const p = parseProject('p', withTask(''), today)
     expect(p.tasks[0].time).toBeUndefined()
     expect(serializeProject(p)).not.toContain('time')
   })
-  it.each(['"9:00-10:00"', '"09:05-10:00"', '"06:00-08:00"', '"10:00-09:00"', '"10:00-10:00"', '"23:00-24:15"', '540', '[a]', '"09:00"', '""'])(
+  it.each(['"9:00-10:00"', '"09:05-10:00"', '"24:00-24:00"', '"10:00-09:00"', '"10:00-10:00"', '"23:00-24:15"', '540', '[a]', '"09:00"', '""'])(
     'rejects a bad time (%s)', (bad) => {
       expect(() => parseProject('p', withTask(`    time: ${bad}\n`), today)).toThrow()
     })
