@@ -52,7 +52,7 @@ const taskOf = (store: MemoryFileStore, path: string, id: string) => {
 afterEach(() => vi.useRealTimers())
 
 /** The week header (title + ‹ This week ›), which sits in the shell's top bar. */
-const head = () => within(screen.getByRole('group', { name: 'Week navigation' }))
+const head = () => within(screen.getByRole('group', { name: 'Calendar navigation' }))
 
 describe('promotion of scheduled tasks', () => {
   it('on load moves a task scheduled yesterday into Today, clears the date and writes once', async () => {
@@ -266,19 +266,19 @@ describe('Week view', () => {
     render(<App store={store} settings={settings} now={() => NOW} />)
     await screen.findByText('Buy a book')
     await user.keyboard('w')
-    const view = within(await screen.findByRole('region', { name: 'Week' }))
+    const view = within(await screen.findByRole('region', { name: 'Calendar' }))
     return { store, settings, user, view }
   }
 
   it('opens with "w" and from the sidebar, and the view is remembered', async () => {
     const { user, settings } = await open()
     const nav = within(screen.getByRole('navigation', { name: 'Sidebar' }))
-    expect(nav.getByRole('button', { name: 'Week' })).toHaveAttribute('aria-pressed', 'true')
+    expect(nav.getByRole('button', { name: 'Calendar' })).toHaveAttribute('aria-pressed', 'true')
     await waitFor(async () => expect(await settings.get('view')).toBe('week'))
     await user.click(nav.getByRole('button', { name: 'Board' }))
-    expect(screen.queryByRole('region', { name: 'Week' })).not.toBeInTheDocument()
-    await user.click(nav.getByRole('button', { name: 'Week' }))
-    expect(screen.getByRole('region', { name: 'Week' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Calendar' })).not.toBeInTheDocument()
+    await user.click(nav.getByRole('button', { name: 'Calendar' }))
+    expect(screen.getByRole('region', { name: 'Calendar' })).toBeInTheDocument()
   })
 
   it('shows the week, today marked, scheduled and done tasks, and the Unscheduled tray', async () => {
@@ -314,8 +314,8 @@ describe('Week view', () => {
 
   it('puts the week header in the top bar, on the search box\'s line, outside the Week region', async () => {
     const { view } = await open()
-    const group = screen.getByRole('group', { name: 'Week navigation' })
-    expect(view.queryByRole('group', { name: 'Week navigation' })).toBeNull()
+    const group = screen.getByRole('group', { name: 'Calendar navigation' })
+    expect(view.queryByRole('group', { name: 'Calendar navigation' })).toBeNull()
     const bar = group.closest('.topbar') as HTMLElement
     expect(bar).not.toBeNull()
     expect(within(bar).getByRole('searchbox')).toBeInTheDocument()
@@ -324,7 +324,7 @@ describe('Week view', () => {
     const nav = within(screen.getByRole('navigation', { name: 'Sidebar' }))
     const userEv = userEvent.setup()
     await userEv.click(nav.getByRole('button', { name: 'Board' }))
-    expect(screen.queryByRole('group', { name: 'Week navigation' })).toBeNull()
+    expect(screen.queryByRole('group', { name: 'Calendar navigation' })).toBeNull()
   })
 
   it("today's column also shows what is in Today, muted and labelled", async () => {
@@ -470,7 +470,7 @@ describe('Week month picker', () => {
     render(<App store={store} settings={settings} now={() => NOW} />)
     await screen.findByText('Buy a book')
     await user.keyboard('w')
-    const view = within(await screen.findByRole('region', { name: 'Week' }))
+    const view = within(await screen.findByRole('region', { name: 'Calendar' }))
     const title = head().getByRole('button', { name: 'Week of 2 Nov – 8 Nov 2026' })
     return { user, view, title }
   }
@@ -559,7 +559,7 @@ describe('Week month picker', () => {
     expect(picker()).toBeNull()
     expect(title).toHaveFocus()
     expect(head().getByRole('heading', { name: 'Week of 2 Nov – 8 Nov 2026' })).toBeInTheDocument()
-    expect(screen.getByRole('region', { name: 'Week' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Calendar' })).toBeInTheDocument()
     await user.click(title)
     await user.click(view.getByRole('region', { name: 'Mon 2 Nov' }))
     expect(picker()).toBeNull()
@@ -614,10 +614,10 @@ describe('Week month picker', () => {
     await user.click(title)
     await user.keyboard('b')
     await user.keyboard('p')
-    expect(screen.getByRole('region', { name: 'Week' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Calendar' })).toBeInTheDocument()
     expect(picker()).not.toBeNull()
     await user.click(within(picker()!).getByRole('button', { name: 'Next year' }))
     await user.keyboard('b')
-    expect(screen.getByRole('region', { name: 'Week' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Calendar' })).toBeInTheDocument()
   })
 })

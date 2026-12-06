@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import {
   DndContext, DragOverlay, PointerSensor, useSensor, useSensors,
@@ -6,8 +6,12 @@ import {
 } from '@dnd-kit/core'
 import type { Card as CardData } from '../model/board'
 import { itemsOn, splitByTime } from '../model/calendar'
-import { addDays, dayParts, daysBetween, weekStart } from '../model/dates'
-import { weekPlan, type WeekDay } from '../model/schedule'
+import { addDays, dayParts } from '../model/dates'
+import {
+  centreLabel, offsetForMonth, periodDates, periodStart, periodTitle, titleSizer, unitName, weekNumber,
+  type CalendarView,
+} from '../model/period'
+import { periodPlan, type WeekDay } from '../model/schedule'
 import { findTask } from '../model/tasks'
 import { GRID_START, minutesToY, parseTime, type TimeBlock } from '../model/timeblock'
 import type { CalendarItem, ISODate } from '../model/types'
@@ -34,27 +38,29 @@ export function handleWeekDrop(args: { cardKey: string; target: WeekTarget }, ct
   if (flow.data) flow.apply((d) => dropTask(d, args.cardKey, args.target, today))
 }
 
-function weekTitle(start: ISODate): string {
-  const s = dayParts(start)
-  const e = dayParts(addDays(start, 6))
-  return `Week of ${s.day} ${s.month}${s.year !== e.year ? ` ${s.year}` : ''} – ${e.day} ${e.month} ${e.year}`
-}
+const VIEWS: readonly CalendarView[] = ['day', 'week', 'month']
+const VIEW_LABEL: Record<CalendarView, string> = { day: 'Day', week: 'Week', month: 'Month' }
 
 /**
- * Sizes the title box for the widest title ("May" is the widest month name, two-digit days, two
- * years, tabular digits), so the arrows after it never move when the title changes length.
+ * The date a period is "about" when the view changes: today if the period shows it (for a month,
+ * its own days, not the grid's spill-over), else the period's first date.
  */
-const TITLE_SIZER = 'Week of 28 May 2026 – 28 May 2027'
+function anchorOf(view: CalendarView, start: ISODate, today: ISODate): ISODate {
+  const shows = view === 'month' ? today.slice(0, 7) === start.slice(0, 7) : periodDates(view, start).includes(today)
+  return shows ? today : start
+}
 
 const Chevron = () => (
   <svg className="week-title-chevron" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M3 4.5l3 3 3-3" /></svg>
 )
 
 /**
- * The week title as a button opening the month/year picker. The title and an invisible sizer share
- * one grid cell, so the box is always as wide as the widest title.
+ * The period title as a button opening the month/year picker. The title and an invisible sizer (the
+ * longest real title of this view) share one grid cell, so the arrows after it never move.
  */
-function WeekTitle({ start, today, onChooseMonth }: { start: ISODate; today: ISODate; onChooseMonth: (first: ISODate) => void }) {
+function WeekTitle({ view, start, today, onChooseMonth }: {
+  view: CalendarView; start: ISODate; today: ISODate; onChooseMonth: (first: ISODate) => void
+}) {
   const [open, setOpen] = useState(false)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const close = (refocus: boolean) => {
@@ -69,19 +75,54 @@ function WeekTitle({ start, today, onChooseMonth }: { start: ISODate; today: ISO
           onClick={() => setOpen((o) => !o)}
         >
           <span className="week-title-text">
-            <span>{weekTitle(start)}<Chevron /></span>
-            <span className="week-title-sizer" aria-hidden="true">{TITLE_SIZER}<Chevron /></span>
+            <span>{periodTitle(view, start)}<Chevron /></span>
+            <span className="week-title-sizer" aria-hidden="true">{titleSizer(view)}<Chevron /></span>
           </span>
         </button>
       </h2>
       {open && (
         <MonthPicker
-          // The shown week's month is the month of its Sunday: a week that contains the 1st of a
-          // month counts as that month, so choosing a month highlights it next time.
-          current={addDays(start, 6)} today={today} anchor={buttonRef} onClose={close}
+          // A week's month is the month of its Sunday: a week that contains the 1st of a month
+          // counts as that month, so choosing a month highlights it next time.
+          current={view === 'week' ? addDays(start, 6) : start} today={today} anchor={buttonRef} onClose={close}
           onChoose={(first) => { close(true); onChooseMonth(first) }}
         />
       )}
+    </div>
+  )
+}
+
+const ChevronLeft = () => (
+  <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 4.5L6.5 10l5.5 5.5" /></svg>
+)
+const ChevronRight = () => (
+  <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M8 4.5l5.5 5.5L8 15.5" /></svg>
+)
+
+/**
+ * Day | Week | Month as a segmented radio group: one tab stop (the chosen view); Left/Right (and
+ * Up/Down) move to the previous/next view and choose it.
+ */
+function ViewSwitch({ view, onView }: { view: CalendarView; onView: (v: CalendarView) => void }) {
+  const refs = useRef<Partial<Record<CalendarView, HTMLButtonElement | null>>>({})
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0
+    if (!step) return
+    e.preventDefault()
+    const next = VIEWS[(VIEWS.indexOf(view) + step + VIEWS.length) % VIEWS.length]
+    onView(next)
+    refs.current[next]?.focus()
+  }
+  return (
+    <div className="view-switch" role="radiogroup" aria-label="Calendar view" onKeyDown={onKeyDown}>
+      {VIEWS.map((v) => (
+        <button
+          key={v} ref={(el) => { refs.current[v] = el }} type="button" role="radio"
+          aria-checked={v === view} tabIndex={v === view ? 0 : -1} onClick={() => onView(v)}
+        >
+          {VIEW_LABEL[v]}
+        </button>
+      ))}
     </div>
   )
 }
@@ -156,11 +197,16 @@ function Tray({ cards, open, onToggle, over }: { cards: CardData[]; open: boolea
 
 interface Props {
   flow: Flow
+  /** Day, Week or Month (local setting `calendarView`). */
+  view?: CalendarView
+  onView?: (v: CalendarView) => void
+  /** Show the ISO week number after the title (local setting `showWeekNumber`). */
+  showWeekNumber?: boolean
   /** Whether the Unscheduled drawer shows its cards (local setting `weekTrayOpen`). */
   trayOpen?: boolean
   onToggleTray?: () => void
   /**
-   * Where the week header (title + ‹ This week ›) goes: the shell's top bar, on the search box's
+   * Where the calendar header (title, ‹ centre ›, view switcher) goes: the shell's top bar, on the search box's
    * line. Without one (or before it mounts) the header renders at the top of the view.
    */
   headerSlot?: HTMLElement | null
@@ -177,9 +223,27 @@ function targetAt(x: number, y: number): Over {
   return hit as Exclude<typeof hit, { kind: 'grid' }>
 }
 
-export default function WeekView({ flow, trayOpen = true, onToggleTray, headerSlot, now = () => new Date() }: Props) {
+export default function WeekView({
+  flow, view = 'week', onView, showWeekNumber = false, trayOpen = true, onToggleTray, headerSlot, now = () => new Date(),
+}: Props) {
   const { data, today, filter } = flow
-  const [offset, setOffset] = useState(0)
+  // The shown period: `offset` views from the one containing today. When the view changes (switcher
+  // or stored setting), the new period is the one holding the old period's anchor date.
+  const [period, setPeriod] = useState<{ view: CalendarView; offset: number }>({ view, offset: 0 })
+  let shown = period
+  if (period.view !== view) {
+    shown = { view, offset: offsetForMonth(view, today, anchorOf(period.view, periodStart(period.view, today, period.offset), today)) }
+    setPeriod(shown)
+  }
+  const { offset } = shown
+  /** Show `view` at the period containing `date` (Month "+N more" opens a day this way). */
+  const goTo = (v: CalendarView, date: ISODate) => {
+    setPeriod({ view: v, offset: offsetForMonth(v, today, date) })
+    if (v !== view) onView?.(v)
+  }
+  /** Page `delta` periods forward (negative: back). */
+  const page = (delta: number) => setPeriod((p) => ({ ...p, offset: p.offset + delta }))
+  const chooseView = (v: CalendarView) => { if (v !== view) onView?.(v) }
   const [dragging, setDragging] = useState<DragItem | null>(null)
   const [dndOver, setDndOver] = useState<Over>(null)
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
@@ -219,19 +283,20 @@ export default function WeekView({ flow, trayOpen = true, onToggleTray, headerSl
     const el = scroller.current
     if (!el) return
     const t = nowRef.current()
-    const thisWeek = offset === 0
-    const minute = thisWeek ? Math.max(GRID_START, (t.getHours() - 1) * 60) : GRID_START
+    const thisPeriod = offset === 0
+    const minute = thisPeriod ? Math.max(GRID_START, (t.getHours() - 1) * 60) : GRID_START
     const firstGrid = el.querySelector<HTMLElement>('.cal-day')
     const top = el.querySelector<HTMLElement>('.week-col-top')
     const gridTop = firstGrid ? firstGrid.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop : 0
     el.scrollTop = minute === GRID_START ? 0 : Math.max(0, gridTop - (top?.offsetHeight ?? 0) + minutesToY(minute, HOUR_PX))
-    // Only when the view opens: moving between weeks keeps the scroll position.
+    // Only when the view opens: moving between periods keeps the scroll position.
   }, [hasData])
 
   if (!data) return null
 
-  const start = addDays(weekStart(today), 7 * offset)
-  const plan = weekPlan(data, start, filter, today)
+  const start = periodStart(view, today, offset)
+  // Month (Task 4) has its own grid; until then it shows only the header.
+  const plan = view === 'month' ? null : periodPlan(data, periodDates(view, start), filter, today)
   // A done entry drags only while its task still exists in an active project and is done that day
   // (a stale snapshot, e.g. after an external edit, stays static).
   const movable = (ref: string, date: ISODate) => {
@@ -267,25 +332,28 @@ export default function WeekView({ flow, trayOpen = true, onToggleTray, headerSl
   const incoming = (date: ISODate) => (dragging && dndOver?.kind === 'grid' && dndOver.date === date
     ? { title: dragging.title, color: dragging.color, block: dndOver.block } : null)
 
+  const unit = unitName(view)
   const header = (
-    <header className="week-head" role="group" aria-label="Week navigation">
+    <header className="week-head" role="group" aria-label="Calendar navigation">
       <WeekTitle
-        start={start} today={today}
-        // The week (Mon–Sun) containing the 1st, kept as an offset from this week.
-        onChooseMonth={(first) => setOffset(Math.round(daysBetween(weekStart(today), weekStart(first)) / 7))}
+        view={view} start={start} today={today}
+        // Day: the 1st; Week: the week containing it; Month: that month.
+        onChooseMonth={(first) => goTo(view, first)}
       />
+      {showWeekNumber && view !== 'month' && <span className="week-num">{`Week ${weekNumber(start)}`}</span>}
       <div className="week-nav">
-        <button type="button" className="icon-btn" aria-label="Previous week" onClick={() => setOffset((o) => o - 1)}>‹</button>
-        <button type="button" className="btn" onClick={() => setOffset(0)}>This week</button>
-        <button type="button" className="icon-btn" aria-label="Next week" onClick={() => setOffset((o) => o + 1)}>›</button>
+        <button type="button" className="icon-btn" aria-label={`Previous ${unit}`} onClick={() => page(-1)}><ChevronLeft /></button>
+        <button type="button" className="btn" onClick={() => goTo(view, today)}>{centreLabel(view)}</button>
+        <button type="button" className="icon-btn" aria-label={`Next ${unit}`} onClick={() => page(1)}><ChevronRight /></button>
       </div>
+      <ViewSwitch view={view} onView={chooseView} />
     </header>
   )
 
   return (
-    <section className={`week-view${g.gesture ? ' is-gesture' : ''}`} aria-label="Week">
+    <section className={`week-view is-${view}${g.gesture ? ' is-gesture' : ''}`} aria-label="Calendar">
       {headerSlot ? createPortal(header, headerSlot) : header}
-      <DndContext sensors={sensors} autoScroll={false} onDragStart={onDragStart} onDragMove={onDragMove} onDragEnd={onDragEnd} onDragCancel={onDragCancel}>
+      {plan && <DndContext sensors={sensors} autoScroll={false} onDragStart={onDragStart} onDragMove={onDragMove} onDragEnd={onDragEnd} onDragCancel={onDragCancel}>
         <div className="week-board">
           <Tray cards={plan.unscheduled} open={trayOpen} onToggle={() => onToggleTray?.()} over={over?.kind === 'unscheduled'} />
           <div className="week-cal" ref={scroller} style={{ '--hour-px': `${HOUR_PX}px` } as CSSProperties}>
@@ -315,7 +383,7 @@ export default function WeekView({ flow, trayOpen = true, onToggleTray, headerSl
             <div className="week-done is-overlay is-done"><DoneFace title={dragging.title} /></div>
           )}
         </DragOverlay>
-      </DndContext>
+      </DndContext>}
     </section>
   )
 }

@@ -43,7 +43,7 @@ async function open(files = seed()) {
   render(<App store={store} settings={settings} now={() => NOW} />)
   await screen.findByText('Set up Tauri')
   await user.keyboard('w')
-  const view = within(await screen.findByRole('region', { name: 'Week' }))
+  const view = within(await screen.findByRole('region', { name: 'Calendar' }))
   return { store, settings, user, view }
 }
 
@@ -85,7 +85,7 @@ describe('Week calendar: layout', () => {
     const axis = document.querySelector('.cal-axis')!
     expect([...axis.querySelectorAll('.cal-hour')].map((e) => e.textContent)).toEqual(
       Array.from({ length: 18 }, (_, i) => String(7 + i)))
-    const week = screen.getByRole('region', { name: 'Week' })
+    const week = screen.getByRole('region', { name: 'Calendar' })
     expect(week.textContent).not.toMatch(/\d:\d\d/)
     for (const el of week.querySelectorAll('*')) {
       for (const a of el.attributes) if (a.name !== 'aria-label' && a.name !== 'style') expect(a.value).not.toMatch(/\d:\d\d/)
@@ -149,10 +149,10 @@ describe('Week calendar: week-only items', () => {
     const input = await screen.findByRole('textbox', { name: 'New item title' })
     await user.type(input, 'bwp')
     expect(input).toHaveValue('bwp')
-    expect(screen.getByRole('region', { name: 'Week' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Calendar' })).toBeInTheDocument()
     await user.dblClick(within(grid('Thu 5 Nov')).getByRole('button', { name: /^Swim/ }))
     await user.type(screen.getByRole('textbox', { name: 'Rename Swim' }), 'b')
-    expect(screen.getByRole('region', { name: 'Week' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Calendar' })).toBeInTheDocument()
   })
 
   it('a drag-created item is saved with the dragged span', async () => {
@@ -198,7 +198,7 @@ describe('Week calendar: week-only items', () => {
     expect(within(grid('Thu 5 Nov')).getByRole('button', { name: 'Swim, Thursday 18:15 to 19:45' })).toHaveFocus()
     await user.keyboard('{Alt>}{Shift>}{ArrowUp}{ArrowUp}{/Shift}{/Alt}')
     await waitFor(() => expect(store.files['calendar/2026-W45.md']).toContain('time: "18:15-19:15"'))
-    expect(screen.getByRole('region', { name: 'Week' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Calendar' })).toBeInTheDocument()
   })
 
   it('moving and resizing an item with the pointer snaps to 15 minutes', async () => {

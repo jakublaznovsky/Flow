@@ -73,4 +73,17 @@ describe('Settings', () => {
     const { view } = await setup()
     expect(view.getByText(/key stays on this computer/i)).toHaveTextContent(/sends .* to Anthropic/i)
   })
+
+  it('shows the app version as one muted line at the bottom', async () => {
+    const { view } = await setup()
+    const line = view.getByText(/^Flow \d+\.\d+\.\d+$/)
+    expect(line).toHaveClass('settings-version')
+    const card = line.closest('.settings-card')!
+    expect(card.lastElementChild).toBe(line)
+  })
+
+  it('has a "Show week number" checkbox, off by default', async () => {
+    const { view } = await setup()
+    expect(view.getByRole('checkbox', { name: 'Show week number' })).not.toBeChecked()
+  })
 })

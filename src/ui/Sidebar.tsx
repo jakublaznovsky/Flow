@@ -241,7 +241,7 @@ export default function Sidebar({ view, onView, projects, hidden, progress, filt
           <BoardIcon /><span>Board</span><kbd aria-hidden="true">B</kbd>
         </button>
         <button className="nav-item" aria-pressed={view === 'week'} onClick={() => onView('week')}>
-          <WeekIcon /><span>Week</span><kbd aria-hidden="true">W</kbd>
+          <WeekIcon /><span>Calendar</span><kbd aria-hidden="true">W</kbd>
         </button>
         <button className="nav-item" aria-pressed={view === 'progress'} onClick={() => onView('progress')}>
           <ProgressIcon /><span>Progress</span><kbd aria-hidden="true">P</kbd>
