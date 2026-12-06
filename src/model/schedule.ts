@@ -77,13 +77,12 @@ export function promoteScheduled(d: FlowData, today: ISODate): Change {
 export interface WeekDay { date: ISODate; scheduled: Card[]; inToday: Card[]; done: DoneEntry[] }
 
 /**
- * The 7 days from `weekStartDate` with scheduled To do tasks and completed entries, plus unscheduled
- * To do tasks. When `today` is given and falls in the week, its day also lists the Today tasks.
+ * The given `dates` with scheduled To do tasks and completed entries, plus unscheduled To do
+ * tasks. When `today` is given and is one of the dates, that day also lists the Today tasks.
  */
-export function weekPlan(
-  d: FlowData, weekStartDate: ISODate, filter: string | null, today?: ISODate,
+export function periodPlan(
+  d: FlowData, dates: ISODate[], filter: string | null, today?: ISODate,
 ): { days: WeekDay[]; unscheduled: Card[] } {
-  const dates = Array.from({ length: 7 }, (_, i) => addDays(weekStartDate, i))
   const byDate = new Map<ISODate, Card[]>(dates.map((date) => [date, []]))
   const unscheduled: Card[] = []
   const inToday: Card[] = []
@@ -107,4 +106,11 @@ export function weekPlan(
     })),
     unscheduled: sortCards(unscheduled, undefined),
   }
+}
+
+/** The 7 days from `weekStartDate` (see `periodPlan`). */
+export function weekPlan(
+  d: FlowData, weekStartDate: ISODate, filter: string | null, today?: ISODate,
+): { days: WeekDay[]; unscheduled: Card[] } {
+  return periodPlan(d, Array.from({ length: 7 }, (_, i) => addDays(weekStartDate, i)), filter, today)
 }

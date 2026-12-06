@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { promoteScheduled, scheduleTask, weekPlan } from './schedule'
+import { periodPlan, promoteScheduled, scheduleTask, weekPlan } from './schedule'
+import { addDays } from './dates'
 import { moveTask } from './tasks'
 import { emptyFlow, type FlowData, type Task } from './types'
 
@@ -185,5 +186,22 @@ describe('scheduleTask and task time', () => {
     expect(get(c.data, 'a/t1')).toMatchObject({ status: 'today', time: '09:00-10:00' })
     expect(get(c.data, 'a/t5').status).toBe('today')
     expect(get(c.data, 'a/t5').time).toBeUndefined()
+  })
+})
+
+describe('periodPlan', () => {
+  it('plans any list of dates: scheduled tasks on their dates, In Today only on today', () => {
+    const d = sample()
+    const dates = Array.from({ length: 42 }, (_, i) => addDays('2026-10-26', i))
+    const plan = periodPlan(d, dates, null, T)
+    expect(plan.days).toHaveLength(42)
+    expect(plan.days.find((x) => x.date === '2026-11-06')!.scheduled.map((c) => c.title)).toContain('Two')
+    expect(plan.days.filter((x) => x.inToday.length > 0).map((x) => x.date)).toEqual([T])
+    expect(plan.unscheduled.length).toBeGreaterThan(0)
+  })
+  it('weekPlan equals periodPlan over its 7 days', () => {
+    const d = sample()
+    const dates = Array.from({ length: 7 }, (_, i) => addDays('2026-11-02', i))
+    expect(weekPlan(d, '2026-11-02', null, T)).toEqual(periodPlan(d, dates, null, T))
   })
 })
