@@ -13,6 +13,7 @@ import type { BoardApi } from './Board'
 import { addInboxItem } from '../model/inbox'
 import { editTask } from '../model/tasks'
 import { Space } from '../sync/space'
+import { decode, encode, type Frame } from '../sync/protocol'
 
 const NOW = new Date(2026, 11, 7, 10, 0)
 const TODAY = '2026-12-07'
@@ -52,11 +53,11 @@ class QuietSocket {
 
 function setup(opts: {
   files?: Record<string, string>; settings?: MemorySettings; load?: () => Promise<SyncModule>; deps?: Partial<SyncDeps>
-  onReady?: (api: BoardApi) => void; startTimeoutMs?: number
+  onReady?: (api: BoardApi) => void; startTimeoutMs?: number; store?: MemoryFileStore; docs?: Map<string, MemoryDocStorage>
 } = {}) {
-  const store = new MemoryFileStore(opts.files ?? seed())
+  const store = opts.store ?? new MemoryFileStore(opts.files ?? seed())
   const settings = opts.settings ?? new MemorySettings()
-  const docs = new Map<string, MemoryDocStorage>()
+  const docs = opts.docs ?? new Map<string, MemoryDocStorage>()
   const storageFor = (id: string) => {
     if (!docs.has(id)) docs.set(id, new MemoryDocStorage())
     return docs.get(id)!
@@ -345,6 +346,50 @@ describe('Settings → Sync (on)', () => {
   })
 })
 
+/** A socket that opens at once and answers hello like the server: ok for `secret`, denied for any other. */
+class ServerSocket {
+  static secret = SECRET
+  readyState = 0
+  onopen: (() => void) | null = null
+  onmessage: ((e: { data: string }) => void) | null = null
+  onclose: ((e: { code: number }) => void) | null = null
+  onerror: unknown = null
+  constructor() {
+    setTimeout(() => { this.readyState = 1; this.onopen?.() }, 0)
+  }
+  send(data: string) {
+    const f = decode(data)
+    if (f?.t !== 'hello') return
+    const answer: Frame = f.secret === ServerSocket.secret ? { t: 'ok' } : { t: 'denied', reason: 'secret' }
+    setTimeout(() => this.onmessage?.({ data: encode(answer) }), 0)
+  }
+  close() { this.readyState = 3 }
+}
+
+describe('Settings → Sync (Not syncing: the code was replaced elsewhere)', () => {
+  it('offers Join with a code; the new code of the same space rejoins (merge, nothing moved) and syncing recovers', async () => {
+    ServerSocket.secret = SECRET2 // New code was made on another device: this device's code is refused.
+    const settings = new MemorySettings()
+    await settings.set('syncCode', code(SPACE))
+    const { user, store, docs } = setup({ settings, deps: { socket: () => new ServerSocket() as unknown as WebSocket } })
+    const s = await openSettings(user)
+    expect(await s.findByText('Not syncing')).toBeInTheDocument()
+    const files = { ...store.files }
+    await user.click(s.getByRole('button', { name: 'Join with a code' }))
+    await user.type(s.getByLabelText('Pairing code'), code(SPACE, SECRET2))
+    await user.click(s.getByRole('button', { name: 'Join' }))
+    await waitFor(() => expect(s.getByText(/^(Syncing…|Synced)$/)).toBeInTheDocument())
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(await settings.get('syncCode')).toBe(code(SPACE, SECRET2))
+    expect(Object.keys(store.files).some((p) => p.startsWith('before-sync-'))).toBe(false)
+    expect(store.files['projects/garden.md']).toBe(files['projects/garden.md'])
+    expect(store.files['inbox.md']).toBe(files['inbox.md'])
+    expect((await docs.get(SPACE)!.keys()).length).toBeGreaterThan(0)
+    expect(s.queryByLabelText('Pairing code')).toBeNull()
+    noScaryWords()
+  })
+})
+
 describe('switching stores', () => {
   it('a change made while joining (folder moved aside) lands in the joined space only, never with the moved-aside data', async () => {
     let api: BoardApi | null = null
@@ -399,11 +444,12 @@ describe('switching stores', () => {
     expect(store.files['inbox.md']).toContain('Buy seeds')
   })
 
-  it('a start that does not settle in time: the folder is used unsynced (one log line) and the late session is stopped', async () => {
+  it('a start that does not settle in time: the folder is used unsynced (one log line); the late session is then adopted', async () => {
     const settings = new MemorySettings()
     await settings.set('syncCode', code(SPACE))
     let finish: (s: SyncSession) => void = () => {}
     let stopped = false
+    const adopted: Map<string, string | null | undefined>[] = []
     const real = await import('../sync/start')
     const fake: SyncModule = { ...real, startSync: () => new Promise<SyncSession>((r) => { finish = r }) }
     const { user, store } = setup({ settings, load: async () => fake, startTimeoutMs: 30 })
@@ -412,11 +458,58 @@ describe('switching stores', () => {
     await user.click(screen.getByRole('button', { name: 'Board' }))
     expect(await screen.findByText('Water the roses')).toBeInTheDocument()
     expect(logLines(store).filter((l) => l.includes('took too long'))).toHaveLength(1)
+    const late = new MemoryFileStore({ ...store.files, 'projects/garden.md': PROJECT.replace('Water the roses', 'Water the tulips') })
     finish({
-      store: new MemoryFileStore(), code: code(SPACE), status: () => 'synced', onStatus: () => () => {},
+      store: late, code: code(SPACE), status: () => 'synced', onStatus: () => () => {},
       stop: async () => { stopped = true }, rotate: async () => code(SPACE),
+      adopt: async (edits) => { adopted.push(edits) },
     })
-    await waitFor(() => expect(stopped).toBe(true))
+    // The app now uses the session's store (it reloads from it) and Settings shows its state.
+    expect(await screen.findByText('Water the tulips')).toBeInTheDocument()
+    expect(adopted).toHaveLength(1)
+    expect(stopped).toBe(false)
+    await user.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(await screen.findByText('Synced')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Stop syncing on this device' })).toBeInTheDocument()
+  })
+
+  it('an adopted late session takes in what was saved unsynced meanwhile, and what it wrote reaches the app', async () => {
+    // This device holds the space; another device made a project the folder does not have yet.
+    const docs = new Map<string, MemoryDocStorage>([[SPACE, new MemoryDocStorage()]])
+    const held = await Space.open(SPACE, docs.get(SPACE)!)
+    held.setText('projects/remote.md', null, PROJECT.replace('title: Garden', 'title: Remote').replace('Water the roses', 'Made on the other device'))
+    await held.close()
+    const settings = new MemorySettings()
+    await settings.set('syncCode', code(SPACE))
+    // Starting is slow: the session's write of the remote project waits until the test lets it go.
+    let go: () => void = () => {}
+    const gate = new Promise<void>((r) => { go = r })
+    class Slow extends MemoryFileStore {
+      async write(path: string, text: string) {
+        if (path === 'projects/remote.md') await gate
+        return super.write(path, text)
+      }
+    }
+    let api: BoardApi | null = null
+    const store = new Slow(seed())
+    const { user } = setup({ settings, store, docs, startTimeoutMs: 30, onReady: (a) => { api = a } })
+    await user.click(await screen.findByRole('button', { name: 'Board' }))
+    expect(await screen.findByText('Water the roses')).toBeInTheDocument()
+    expect(screen.queryByText('Made on the other device')).toBeNull()
+    // Unsynced: saved straight to the folder.
+    act(() => api!.apply((d) => addInboxItem(d, 'Captured unsynced', TODAY)))
+    await waitFor(() => expect(store.files['inbox.md']).toContain('Captured unsynced'))
+    go()
+    // Adopted: the app reloads from the session's store (the remote project is there now).
+    expect(await screen.findByText('Made on the other device')).toBeInTheDocument()
+    expect(screen.getByText('Captured unsynced')).toBeInTheDocument()
+    expect(store.files['inbox.md']).toContain('Buy seeds')
+    // The unsynced save reached the space.
+    cleanup()
+    await new Promise((r) => setTimeout(r, 20))
+    const space = await Space.open(SPACE, docs.get(SPACE)!)
+    expect(space.text('inbox.md')).toContain('Captured unsynced')
+    expect(space.text('inbox.md')).toContain('Buy seeds')
   })
 
   it('New code: a failure to store the new code is logged as such (never the code itself)', async () => {
@@ -468,6 +561,27 @@ describe('StoreSwitch', () => {
     await old.write('x.md', 'late')
     expect(b.files['x.md']).toBeUndefined()
     expect(await old.read('notes.md')).toBe('new')
+  })
+
+  it('record notes each written path with the base of its first write (removed: null; written again after: \'\'), until takeRecord', async () => {
+    const a = new MemoryFileStore()
+    const sw = new StoreSwitch(a)
+    const v = sw.view()
+    await v.write('inbox.md', 'before record', 'b0')
+    sw.record()
+    await v.write('inbox.md', 'one', 'b1')
+    await v.write('inbox.md', 'two', 'one')
+    await v.write('notes.md', 'n', '')
+    await v.remove('projects/garden.md')
+    await v.write('days/2026-12-07.md', 'x', 'd0')
+    await v.remove('days/2026-12-07.md')
+    await v.remove('projects/old.md')
+    await v.write('projects/old.md', 'again', '')
+    expect([...sw.takeRecord()]).toEqual([
+      ['inbox.md', 'b1'], ['notes.md', ''], ['projects/garden.md', null], ['days/2026-12-07.md', null], ['projects/old.md', ''],
+    ])
+    await v.write('inbox.md', 'after', 'two')
+    expect([...sw.takeRecord()]).toEqual([])
   })
 
   it('a write or remove through a retired view is logged (path only), never applied', async () => {

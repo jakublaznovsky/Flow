@@ -391,14 +391,16 @@ describe('Connection', () => {
     c.stop()
   })
 
-  it('denied:schema → outdated, no retry', async () => {
+  it('denied:schema → outdated, no retry; the log says the server is older than this Flow', async () => {
     vi.useFakeTimers()
     const client = await open()
-    const c = conn(BASE, pairing, client, factory)
+    const issues: string[] = []
+    const c = conn(BASE, pairing, client, factory, { onIssue: (m) => issues.push(m) })
     c.start()
     last().open()
     last().deliver({ t: 'denied', reason: 'schema' })
     expect(c.status()).toBe('outdated')
+    expect(issues).toEqual(['sync: the sync server is older than this Flow (it does not know this schema); not syncing until the server is updated'])
     last().drop(1008)
     await vi.advanceTimersByTimeAsync(120_000)
     expect(FakeSocket.all).toHaveLength(1)

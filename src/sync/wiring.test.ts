@@ -91,6 +91,48 @@ describe('saves pass base (the text the data was read from)', () => {
   })
 })
 
+describe('a file new to this device\'s data', () => {
+  const D = `days/${today}.md`
+  const day = (refs: string[]) => `---\ndate: ${today}\nplanned:\n${refs.map((r) => `  - ${r}\n`).join('')}---\n`
+
+  it('is saved as created from nothing (base \'\'): the other device\'s entries are kept on both', async () => {
+    const spaces: Space[] = []
+    const a = await device(spaces, { [P]: PROJECT })
+    const b = await device(spaces)
+    // B loaded its (empty) folder: no day file in its data or its texts.
+    const texts = new Map<string, string>()
+    const d = await loadFlow(b.store, today, texts)
+    expect(texts.has(D)).toBe(false)
+    // A plans x/t1 today; its twin reaches B (B's data has not reloaded it yet).
+    await a.store.write(D, day(['x/t1']))
+    connect(a.space, b.space)
+    await settle(spaces)
+    expect(b.space.text(D)).toContain('x/t1')
+    // B plans x/t2 today from its data, which has no day file yet.
+    const next = { ...d, days: { ...d.days, [today]: { date: today, planned: ['x/t2'], done: [], focus: [], body: '', extra: {} } } }
+    expect(await saveFlow(b.store, next, [D], texts)).toEqual([])
+    await settle(spaces)
+    for (const dev of [a, b]) {
+      expect(dev.space.text(D)).toContain('x/t1')
+      expect(dev.space.text(D)).toContain('x/t2')
+      expect(dev.fs.files[D]).toContain('x/t1')
+      expect(dev.fs.files[D]).toContain('x/t2')
+    }
+    expect(texts.get(D)).toContain('x/t2')
+  })
+
+  it('saveFlow passes base \'\' only when texts is given; without texts the store gets no base', async () => {
+    const seen: (string | undefined)[] = []
+    const fs = new MemoryFileStore()
+    const spy = Object.assign(Object.create(fs), { write: async (p: string, t: string, base?: string) => { seen.push(base); await fs.write(p, t) } }) as MemoryFileStore
+    const d = await loadFlow(fs, today)
+    const next = { ...d, notes: { ...d.notes, body: 'hello\n' } }
+    await saveFlow(spy, next, ['notes.md'], new Map())
+    await saveFlow(spy, next, ['notes.md'])
+    expect(seen).toEqual(['', undefined])
+  })
+})
+
 describe('before-sync folders', () => {
   it('are never synced paths and never loaded', async () => {
     for (const p of ['before-sync-2026-12-07/projects/x.md', 'before-sync-2026-12-07/inbox.md', 'before-sync-2026-12-07-2/days/2026-12-07.md']) {

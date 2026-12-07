@@ -4,7 +4,13 @@ import { dedupeCalendarIds } from '../model/calendar'
 import { emptyFlow, INBOX_PATH, NOTES_PATH, type FlowData, type ISODate } from '../model/types'
 
 const LOG_PATH = 'flow-issues.log'
-const PROJECT_RE = /^projects\/([^/]+)\.md$/
+/**
+ * A project file name stays one plain segment inside `projects/` on every system: no `/` or `\`,
+ * no `:` (Windows drives and streams), no control characters, and no leading `.` (so never `.` or
+ * `..`, nor a hidden file). Names a slug or a hand-made file could have (spaces, capitals, unicode,
+ * inner dots) still match. Sync takes its paths from here too (`isSyncedPath`).
+ */
+const PROJECT_RE = /^projects\/([^/\\:.\x00-\x1f\x7f][^/\\:\x00-\x1f\x7f]*)\.md$/
 const DAY_RE = /^days\/(\d{4}-\d{2}-\d{2})\.md$/
 const REVIEW_RE = /^reviews\/(\d{4}-W\d{2})\.md$/
 const CALENDAR_RE = /^calendar\/(\d{4}-W\d{2})\.md$/
@@ -327,7 +333,7 @@ function serializePath(d: FlowData, path: string): string | null {
  * `texts` (optional, from `loadFlow` / `reloadPaths`): the text each path had when the data was read
  * from the folder. It is passed as `base` to `store.write`, so a store that merges (sync) diffs
  * base → new text and a save from a stale copy keeps another device's change; it is updated to the
- * text written.
+ * text written. A path missing from `texts` (a file the data has not read) gets base `''`.
  */
 export async function saveFlow(store: FileStore, d: FlowData, changed: string[], texts?: Map<string, string>): Promise<string[]> {
   const failed: string[] = []
@@ -339,7 +345,9 @@ export async function saveFlow(store: FileStore, d: FlowData, changed: string[],
       }
       const text = serializePath(d, path)
       if (text === null) continue
-      const base = texts?.get(path)
+      // A path the data never read (new to this device's data) is created from nothing: base '',
+      // so a merging store adds it to what is there instead of replacing another device's entries.
+      const base = texts ? (texts.get(path) ?? '') : undefined
       try {
         await store.write(path, text, base)
       } catch {

@@ -156,6 +156,32 @@ export class SyncedFileStore implements FileStore {
     return () => { this.watchers.delete(onChange) }
   }
 
+  /**
+   * Take in what the app saved straight to the folder while this store was still starting (the
+   * startup fallback, `useSync`), before the app switches to this store. `edits`: each path saved
+   * then → the `base` of its first save there (the text its data was read from; '' = created), or
+   * null when its last change was a removal. A saved file is diffed in from that base (not from
+   * lastDisk: the app's data may predate a twin this store wrote meanwhile, and that twin's changes
+   * must not be undone); a file the app removed is removed from the space. Then the whole folder is
+   * reconciled again, as on open (other edits made meanwhile, twins not written yet). Never throws.
+   */
+  async adopt(edits: Map<string, string | null | undefined>): Promise<void> {
+    if (this.frozen()) return
+    for (const [path, base] of edits) {
+      if (!isSyncedPath(path)) continue
+      await this.serial(path, async () => {
+        const disk = await this.inner.read(path)
+        if (disk === null) {
+          if (base === null && this.space.text(path) !== null) {
+            this.setDisk(path, null)
+            this.space.remove(path)
+          }
+        } else if (disk !== this.lastDisk.get(path)) await this.pushLocal(path, disk, base ?? undefined, false)
+      }).catch((e: unknown) => this.logOnce(path, 'write', `sync could not update the file: ${reasonOf(e)}`))
+    }
+    await this.reconcile()
+  }
+
   // --- start -------------------------------------------------------------------------------------
 
   private async loadRecord(): Promise<void> {
@@ -177,7 +203,7 @@ export class SyncedFileStore implements FileStore {
     const paths = new Set([...onDisk, ...this.space.paths(), ...this.lastDisk.keys()].filter(isSyncedPath))
     for (const path of [...paths].sort()) {
       try {
-        await this.reconcilePath(path, onDisk.has(path))
+        await this.serial(path, () => this.reconcilePath(path, onDisk.has(path)))
       } catch (e) {
         await this.logOnce(path, 'write', `sync could not update the file: ${reasonOf(e)}`)
       }
@@ -272,8 +298,10 @@ export class SyncedFileStore implements FileStore {
     for (const path of paths.filter(isSyncedPath)) {
       void this.serial(path, async () => {
         const text = await this.inner.read(path)
-        // A missing file changes nothing in the space (see the class comment).
-        if (text !== null && text !== this.lastDisk.get(path)) await this.pushLocal(path, text, undefined, false)
+        // A missing file changes nothing in the space (see the class comment). A merged text written
+        // back (remote changes the edit had not seen) is reported, so the app reloads it; a reload
+        // only reads, and own writes never come back through the inner watch, so this cannot loop.
+        if (text !== null && text !== this.lastDisk.get(path)) await this.pushLocal(path, text, undefined, true)
       })
     }
   }

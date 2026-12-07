@@ -8,7 +8,8 @@ import type { Peer, Space } from './space'
  * - `syncing`: connected (or making the first attempt) and still exchanging.
  * - `offline`: the socket closed or could not open; a retry is scheduled.
  * - `denied`: the server refused the code (rotated or unknown space); no more retries.
- * - `outdated`: the space uses a newer schema than this Flow knows; no more retries.
+ * - `outdated`: the space uses a newer schema than this Flow knows (or the server is older than
+ *   this Flow and refused its schema); no more retries.
  */
 export type SyncStatus = 'synced' | 'syncing' | 'offline' | 'denied' | 'outdated'
 
@@ -195,7 +196,9 @@ export class Connection {
     if (!this.authed) {
       if (frame.t === 'ok') this.onOk()
       else if (frame.t === 'denied') {
-        if (frame.reason === 'schema') this.end('outdated', 'sync: the server uses a newer Flow version; update Flow to keep syncing')
+        // The server refuses a client whose schema is newer than its own: the server is the old one.
+        // The status stays `outdated` (no other status text exists); the log line says what to update.
+        if (frame.reason === 'schema') this.end('outdated', 'sync: the sync server is older than this Flow (it does not know this schema); not syncing until the server is updated')
         else this.end('denied', frame.reason === 'secret'
           ? 'sync: the server did not accept this device\'s code (a new code was made on another device?)'
           : 'sync: the server does not know this space')

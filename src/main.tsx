@@ -216,10 +216,12 @@ async function renderTauri() {
   const folder = await settings.get<string>('folder')
   const showApp = (dir: string) => {
     const store = new TauriFileStore(dir)
+    // The folder's path goes with the space's records: another folder is moved aside before syncing.
+    const appSync = sync && { ...sync, folder: dir }
     const root = createRoot(rootEl)
     const renderApp = (shortcut?: ShortcutStatus) => root.render(
       <StrictMode>
-        <App store={store} settings={settings} onReady={onReady} shortcut={shortcut} dictate={dictate} sync={sync} />
+        <App store={store} settings={settings} onReady={onReady} shortcut={shortcut} dictate={dictate} sync={appSync} />
       </StrictMode>,
     )
     renderApp()

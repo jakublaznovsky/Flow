@@ -95,6 +95,72 @@ describe('SyncedFileStore', () => {
     link.disconnect()
   })
 
+  it('an external edit merged with a remote change that arrived meanwhile: the merged write is reported (the app reloads it), once', async () => {
+    const a = await device({ 'inbox.md': inbox(['i1', 'Base']) })
+    // B's folder: reads of inbox.md can be held (the external edit's read waits while A's change lands).
+    const bfs = new MemoryFileStore()
+    let gate: Promise<void> | null = null
+    const slow = Object.assign(Object.create(bfs), {
+      read: async (path: string) => { if (path === 'inbox.md' && gate) await gate; return bfs.read(path) },
+    }) as MemoryFileStore
+    const bdocs = new MemoryDocStorage()
+    const bspace = await Space.open(SPACE, bdocs)
+    spaces.push(bspace)
+    const bstore = await SyncedFileStore.open(slow, bspace, () => today, bdocs)
+    const atReport: string[] = []
+    await bstore.watch((paths) => { if (paths.includes('inbox.md')) atReport.push(bfs.files['inbox.md']) })
+    const link = connect(a.space, bspace)
+    await settle()
+    expect(bfs.files['inbox.md']).toBe(inbox(['i1', 'Base']))
+    atReport.length = 0
+
+    let release: () => void = () => {}
+    gate = new Promise((r) => { release = r })
+    bfs.externalWrite('inbox.md', inbox(['i1', 'Base'], ['i2', 'Captured on B']))
+    await a.store.write('inbox.md', inbox(['i1', 'Base'], ['i3', 'From A']))
+    await settle()
+    expect(bspace.text('inbox.md')).toContain('From A')
+    gate = null
+    release()
+    await settle()
+    await bstore.idle()
+    const merged = bfs.files['inbox.md']
+    expect(merged).toContain('Captured on B')
+    expect(merged).toContain('From A')
+    // The last report came after the merged text was on disk: a reload then reads both.
+    expect(atReport.at(-1)).toBe(merged)
+    // No loop: a reload only reads; nothing more is reported.
+    const n = atReport.length
+    expect(n).toBeLessThanOrEqual(3)
+    await settle()
+    expect(atReport).toHaveLength(n)
+    link.disconnect()
+  })
+
+  it('adopt: a save made straight to the folder while starting is diffed from its own base, so a twin written meanwhile keeps its entries', async () => {
+    const a = await device({ 'inbox.md': inbox(['i1', 'Base']) })
+    // The store wrote a newer twin (another device's i2) to the file while it was starting...
+    await a.store.write('inbox.md', inbox(['i1', 'Base'], ['i2', 'From the other device']))
+    // ...but the app had read the file before that, and saved its own change straight to the folder.
+    a.fs.files['inbox.md'] = inbox(['i1', 'Base'], ['i3', 'Saved unsynced'])
+    await a.store.adopt(new Map([['inbox.md', inbox(['i1', 'Base'])]]))
+    for (const text of [a.space.text('inbox.md')!, a.fs.files['inbox.md']]) {
+      expect(text).toContain('From the other device')
+      expect(text).toContain('Saved unsynced')
+    }
+  })
+
+  it('adopt: a file the app removed meanwhile is removed from the space; other paths are reconciled as on open', async () => {
+    const a = await device({ 'inbox.md': inbox(['i1', 'Base']), [P]: PROJECT })
+    expect(a.space.paths()).toContain(P)
+    delete a.fs.files[P]
+    a.fs.files['notes.md'] = 'Edited outside Flow meanwhile\n'
+    await a.store.adopt(new Map([[P, null]]))
+    expect(a.space.paths()).not.toContain(P)
+    expect(a.fs.files[P]).toBeUndefined()
+    expect(a.space.text('notes.md')).toBe('Edited outside Flow meanwhile\n')
+  })
+
   it('an external write that does not parse is logged once, not uploaded, and the file is left alone', async () => {
     const a = await device({ 'inbox.md': inbox(['i1', 'Old']) })
     const b = await device()

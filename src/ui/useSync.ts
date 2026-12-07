@@ -20,6 +20,8 @@ export interface SyncSetup {
   deps?: SyncDeps
   /** How long starting may take before the app works on the folder without syncing (default 20 s). */
   startTimeoutMs?: number
+  /** The Flow folder's path (Tauri), recorded with the space: another folder is moved aside first (`startSync`). */
+  folder?: string
 }
 
 const START_TIMEOUT_MS = 20_000
@@ -63,6 +65,8 @@ export class StoreSwitch {
   /** Views numbered below this are retired. */
   private retiredBelow = 0
   private readonly inflight = new Set<Promise<unknown>>()
+  /** While recording: path → base of its first write (null: last change was a removal). */
+  private recording: Map<string, string | null | undefined> | null = null
 
   constructor(target: FileStore) {
     this.target = target
@@ -79,6 +83,29 @@ export class StoreSwitch {
     const open = this.open
     this.open = null
     open?.()
+  }
+
+  /** Note every write and remove through live views from now on (see `takeRecord`). */
+  record(): void {
+    this.recording = new Map()
+  }
+
+  /**
+   * Stop recording; what was noted: each path written → the `base` of its first write (a write
+   * after a removal: ''), or null when it was removed last.
+   */
+  takeRecord(): Map<string, string | null | undefined> {
+    const r = this.recording ?? new Map<string, string | null | undefined>()
+    this.recording = null
+    return r
+  }
+
+  private note(path: string, base: string | null | undefined): void {
+    const r = this.recording
+    if (!r) return
+    if (base === null) r.set(path, null)
+    else if (!r.has(path)) r.set(path, base)
+    else if (r.get(path) === null) r.set(path, '')
   }
 
   /** Resolves once every operation that passed the gate has settled. */
@@ -107,9 +134,17 @@ export class StoreSwitch {
     return {
       list: (dir) => this.run((s) => s.list(dir)),
       read: (path) => this.run((s) => s.read(path)),
-      write: (path, text, base) => this.run((s) => (live() ? s.write(path, text, base) : retiredWrite(s, path))),
+      write: (path, text, base) => this.run((s) => {
+        if (!live()) return retiredWrite(s, path)
+        this.note(path, base)
+        return s.write(path, text, base)
+      }),
       append: (path, text) => this.run((s) => s.append(path, text)),
-      remove: (path) => this.run((s) => (live() ? s.remove(path) : retiredWrite(s, path))),
+      remove: (path) => this.run((s) => {
+        if (!live()) return retiredWrite(s, path)
+        this.note(path, null)
+        return s.remove(path)
+      }),
       watch: (cb) => this.run((s) => s.watch(cb)),
     }
   }
@@ -145,6 +180,46 @@ export function useSync(inner: FileStore, settings: Settings, setup: SyncSetup, 
     let stopMine: (() => Promise<void>) | null = null
     let unStatus: (() => void) | undefined
     const run = (f: () => Promise<void>) => { chain.current = chain.current.then(f).catch(() => {}) }
+    /** Use `l` from now on, like a session that started in time (the app gets a new view and reloads). */
+    const use = (l: SyncSession | null) => {
+      mine = l
+      session.current = l
+      stopMine = l ? () => l.stop() : null
+      if (stopMine) running.add(stopMine)
+      setCode(l?.code)
+      setState(l ? l.status() : 'off')
+      unStatus = l?.onStatus(setState)
+    }
+    /**
+     * A session that started after the fallback is adopted: the app's operations wait at once (no
+     * save of the unsynced data races the session), operations in flight finish, the session takes
+     * in what the app saved to the folder meanwhile, and the app gets a view of the session's store,
+     * so `useFlow` reloads (seeing what the session wrote) and replays changes made while waiting.
+     */
+    const adoptLate = (l: SyncSession | null) => {
+      if (!l || cancelled) {
+        sw.takeRecord()
+        void l?.stop()
+        return
+      }
+      sw.hold()
+      run(async () => {
+        await sw.drain()
+        const edits = sw.takeRecord()
+        try {
+          await l.adopt?.(edits)
+        } catch (e) {
+          await log(`could not take in the changes saved while sync was starting: ${reasonOf(e)}`)
+        }
+        sw.set(l.store)
+        if (cancelled) {
+          mine = l // the cleanup queued after this run stops it
+          return
+        }
+        use(l)
+        setStore(sw.view())
+      })
+    }
     run(async () => {
       if (cancelled) return
       sw.hold()
@@ -153,16 +228,18 @@ export function useSync(inner: FileStore, settings: Settings, setup: SyncSetup, 
       const started = (async () => {
         if (!(await settings.get<string>('syncCode'))) return null
         const mod = await s.load()
-        return mod.startSync(inner, settings, s.storageFor, s.baseUrl, () => todayRef.current(), s.deps)
+        return mod.startSync(inner, settings, s.storageFor, s.baseUrl, () => todayRef.current(), s.deps, s.folder)
       })()
       let timer: ReturnType<typeof setTimeout> | undefined
       const late = new Promise<'late'>((r) => { timer = setTimeout(() => r('late'), s.startTimeoutMs ?? START_TIMEOUT_MS) })
       try {
         const first = await Promise.race([started, late])
         if (first === 'late') {
-          await log('starting sync took too long; working on the folder without syncing until the next start')
-          // A session that still starts later is closed, never used.
-          void started.then((l) => l?.stop(), () => {})
+          await log('starting sync took too long; working on the folder without syncing until it has started')
+          // Saves made meanwhile go to the folder; the switch notes them so a session that still
+          // starts takes them in when it is adopted.
+          sw.record()
+          void started.then(adoptLate, () => { sw.takeRecord() })
         } else mine = first
       } catch (e) {
         await log(`could not start syncing: ${reasonOf(e)}`)
@@ -171,12 +248,7 @@ export function useSync(inner: FileStore, settings: Settings, setup: SyncSetup, 
       }
       sw.set(mine?.store ?? inner)
       if (cancelled) return // the cleanup queued after this run stops `mine`
-      session.current = mine
-      stopMine = mine ? () => mine!.stop() : null
-      if (stopMine) running.add(stopMine)
-      setCode(mine?.code)
-      setState(mine ? mine.status() : 'off')
-      unStatus = mine?.onStatus(setState)
+      use(mine)
       if (!viewGiven.current) setStore(sw.view())
       viewGiven.current = false
       setBusy(false)
@@ -218,6 +290,9 @@ export function useSync(inner: FileStore, settings: Settings, setup: SyncSetup, 
     })
   }
 
+  /** The space of the session running now (a new code for it rejoins, never moves files aside). */
+  const runningSpace = (mod: SyncModule) => (session.current ? mod.decodeCode(session.current.code)?.spaceId : undefined)
+
   /** Join (the plan's move confirmed, or nothing to move). The switch starts before any await. */
   const join = async (value: string, move: boolean) => {
     switchStore({ retire: move })
@@ -225,7 +300,8 @@ export function useSync(inner: FileStore, settings: Settings, setup: SyncSetup, 
     try {
       await sw.drain()
       const s = setupRef.current
-      ok = await (await s.load()).joinSync(value, inner, settings, s.storageFor, todayRef.current())
+      const mod = await s.load()
+      ok = await mod.joinSync(value, inner, settings, s.storageFor, todayRef.current(), runningSpace(mod))
     } finally {
       if (ok) restart()
       else {
@@ -245,7 +321,8 @@ export function useSync(inner: FileStore, settings: Settings, setup: SyncSetup, 
     }),
     onJoin: (value) => task('join', async () => {
       const s = setupRef.current
-      const plan = await (await s.load()).joinPlan(value, inner, s.storageFor, todayRef.current())
+      const mod = await s.load()
+      const plan = await mod.joinPlan(value, inner, s.storageFor, todayRef.current(), runningSpace(mod))
       if (plan.kind === 'move') setAsking({ code: value, dir: plan.dir })
       else if (plan.kind !== 'invalid') await join(value, false)
       else {
