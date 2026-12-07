@@ -204,7 +204,8 @@ type Parsed =
   | { kind: 'review'; week: string; value: FlowData['reviews'][string] }
   | { kind: 'calendar'; week: string; value: FlowData['calendar'][string] }
 
-function classify(path: string): { kind: 'project'; slug: string } | { kind: 'inbox' } | { kind: 'notes' } | { kind: 'day'; date: ISODate } | { kind: 'review'; week: string } | { kind: 'calendar'; week: string } | null {
+/** Which Flow file a relative path is, or null for any other path (the set `loadFlow` reads). */
+export function classify(path: string): { kind: 'project'; slug: string } | { kind: 'inbox' } | { kind: 'notes' } | { kind: 'day'; date: ISODate } | { kind: 'review'; week: string } | { kind: 'calendar'; week: string } | null {
   if (path === INBOX_PATH) return { kind: 'inbox' }
   if (path === NOTES_PATH) return { kind: 'notes' }
   const p = PROJECT_RE.exec(path)
@@ -218,7 +219,8 @@ function classify(path: string): { kind: 'project'; slug: string } | { kind: 'in
   return null
 }
 
-function parsePath(path: string, text: string, today: ISODate): Parsed | null {
+/** Run Flow's strict parser for `path` (throws when the file does not parse); null for other paths. */
+export function parsePath(path: string, text: string, today: ISODate): Parsed | null {
   const c = classify(path)
   if (!c) return null
   if (c.kind === 'inbox') return { kind: 'inbox', value: parseInbox(text, today) }

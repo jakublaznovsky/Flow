@@ -10,6 +10,8 @@ export default defineConfig({
   // The app version, shown in Settings (Vitest applies `define` too).
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   server: { port: 1420, strictPort: true },
+  // Automerge ships WASM; pre-bundling would break its loading (sync only, loaded lazily).
+  optimizeDeps: { exclude: ['@automerge/automerge'] },
   test: {
     environment: 'jsdom',
     setupFiles: './src/test-setup.ts',
