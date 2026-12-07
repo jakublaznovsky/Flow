@@ -18,7 +18,11 @@ export interface SyncSetup {
   storageFor: (spaceId: string) => DocStorage
   baseUrl: string
   deps?: SyncDeps
+  /** How long starting may take before the app works on the folder without syncing (default 20 s). */
+  startTimeoutMs?: number
 }
+
+const START_TIMEOUT_MS = 20_000
 
 /** Stops of the sessions running now (see `closeSync`). */
 const running = new Set<() => Promise<void>>()
@@ -32,7 +36,8 @@ export function closeSync(ms = 2000): Promise<void> {
   return Promise.race([all, new Promise<void>((r) => setTimeout(r, ms))])
 }
 
-if (typeof window !== 'undefined') window.addEventListener('pagehide', () => { void closeSync() })
+// A page kept in the back/forward cache (`persisted`) comes back with its sessions; only a real unload stops them.
+if (typeof window !== 'undefined') window.addEventListener('pagehide', (e) => { if (!e.persisted) void closeSync() })
 
 const reasonOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ')
 
@@ -41,17 +46,27 @@ const reasonOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).re
  * it). While the app switches stores (`hold` … `set`), operations wait and then go to the new one,
  * so nothing is written through a store that is being closed. Each `view()` is a new object, so
  * `useFlow` (keyed on the store) loads again from the new store.
+ *
+ * `hold({ retire: true })` (joining over a folder whose files are moved aside): views made before it
+ * never write again (`write` / `remove` resolve without doing anything), so a save of data read from
+ * the old folder cannot reach the joined space. `drain()` waits for operations that already passed
+ * the gate (a write in flight lands before the folder is copied).
  */
 export class StoreSwitch {
   private target: FileStore
   private gate: Promise<void> = Promise.resolve()
   private open: (() => void) | null = null
+  private views = 0
+  /** Views numbered below this are retired. */
+  private retiredBelow = 0
+  private readonly inflight = new Set<Promise<unknown>>()
 
   constructor(target: FileStore) {
     this.target = target
   }
 
-  hold(): void {
+  hold(opts: { retire?: boolean } = {}): void {
+    if (opts.retire) this.retiredBelow = this.views
     if (this.open) return
     this.gate = new Promise((r) => { this.open = r })
   }
@@ -63,22 +78,35 @@ export class StoreSwitch {
     open?.()
   }
 
+  /** Resolves once every operation that passed the gate has settled. */
+  async drain(): Promise<void> {
+    while (this.inflight.size > 0) await Promise.allSettled([...this.inflight])
+  }
+
   private async run<T>(f: (s: FileStore) => Promise<T>): Promise<T> {
     for (;;) {
       const g = this.gate
       await g
       if (g === this.gate && !this.open) break
     }
-    return f(this.target)
+    const p = f(this.target)
+    this.inflight.add(p)
+    try {
+      return await p
+    } finally {
+      this.inflight.delete(p)
+    }
   }
 
   view(): FileStore {
+    const id = this.views++
+    const live = () => id >= this.retiredBelow
     return {
       list: (dir) => this.run((s) => s.list(dir)),
       read: (path) => this.run((s) => s.read(path)),
-      write: (path, text, base) => this.run((s) => s.write(path, text, base)),
+      write: (path, text, base) => this.run((s) => (live() ? s.write(path, text, base) : Promise.resolve())),
       append: (path, text) => this.run((s) => s.append(path, text)),
-      remove: (path) => this.run((s) => s.remove(path)),
+      remove: (path) => this.run((s) => (live() ? s.remove(path) : Promise.resolve())),
       watch: (cb) => this.run((s) => s.watch(cb)),
     }
   }
@@ -101,9 +129,11 @@ export function useSync(inner: FileStore, settings: Settings, setup: SyncSetup, 
   const [code, setCode] = useState<string | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const [gen, setGen] = useState(0)
-  const [asking, setAsking] = useState<string | null>(null)
+  const [asking, setAsking] = useState<{ code: string; dir: string } | null>(null)
   const chain = useRef<Promise<void>>(Promise.resolve())
   const session = useRef<SyncSession | null>(null)
+  /** True when an action already handed the app a view of the store being switched to (no second reload). */
+  const viewGiven = useRef(false)
   const log = useCallback((reason: string) => logIssue(inner, 'sync', reason), [inner])
 
   useEffect(() => {
@@ -115,14 +145,26 @@ export function useSync(inner: FileStore, settings: Settings, setup: SyncSetup, 
     run(async () => {
       if (cancelled) return
       sw.hold()
+      await sw.drain()
       const s = setupRef.current
+      const started = (async () => {
+        if (!(await settings.get<string>('syncCode'))) return null
+        const mod = await s.load()
+        return mod.startSync(inner, settings, s.storageFor, s.baseUrl, () => todayRef.current(), s.deps)
+      })()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const late = new Promise<'late'>((r) => { timer = setTimeout(() => r('late'), s.startTimeoutMs ?? START_TIMEOUT_MS) })
       try {
-        if (await settings.get<string>('syncCode')) {
-          const mod = await s.load()
-          mine = await mod.startSync(inner, settings, s.storageFor, s.baseUrl, () => todayRef.current(), s.deps)
-        }
+        const first = await Promise.race([started, late])
+        if (first === 'late') {
+          await log('starting sync took too long; working on the folder without syncing until the next start')
+          // A session that still starts later is closed, never used.
+          void started.then((l) => l?.stop(), () => {})
+        } else mine = first
       } catch (e) {
         await log(`could not start syncing: ${reasonOf(e)}`)
+      } finally {
+        clearTimeout(timer)
       }
       sw.set(mine?.store ?? inner)
       if (cancelled) return // the cleanup queued after this run stops `mine`
@@ -132,7 +174,8 @@ export function useSync(inner: FileStore, settings: Settings, setup: SyncSetup, 
       setCode(mine?.code)
       setState(mine ? mine.status() : 'off')
       unStatus = mine?.onStatus(setState)
-      setStore(sw.view())
+      if (!viewGiven.current) setStore(sw.view())
+      viewGiven.current = false
       setBusy(false)
     })
     return () => {
@@ -148,85 +191,80 @@ export function useSync(inner: FileStore, settings: Settings, setup: SyncSetup, 
     }
   }, [inner, settings, sw, gen, log])
 
-  const restart = useCallback(() => setGen((g) => g + 1), [])
+  /**
+   * Switch stores: from now on the app's operations wait for the new store, and the app gets a new
+   * view at once, so `useFlow` drops its data now (changes made meanwhile are replayed on the data
+   * loaded from the new store). Then the session restarts.
+   */
+  const switchStore = useCallback((opts: { retire?: boolean } = {}) => {
+    sw.hold(opts)
+    viewGiven.current = true
+    setStore(sw.view())
+  }, [sw])
+  const restart = useCallback(() => {
+    if (!viewGiven.current) switchStore()
+    setGen((g) => g + 1)
+  }, [switchStore])
 
-  const onStart = useCallback(() => {
+  /** Run an action with the buttons waiting; a failure is logged ("could not <what>: …") and the buttons come back. */
+  const task = (what: string, f: () => Promise<unknown>) => {
     setBusy(true)
-    void (async () => {
-      const s = setupRef.current
-      try {
-        const mod = await s.load()
-        await mod.beginSync(settings, s.baseUrl, s.deps)
-        restart()
-      } catch (e) {
-        await log(`could not start syncing: ${reasonOf(e)}`)
-        setBusy(false)
-      }
-    })()
-  }, [settings, log, restart])
+    f().catch(async (e) => {
+      await log(`could not ${what}: ${reasonOf(e)}`)
+      setBusy(false)
+    })
+  }
 
-  const join = useCallback(async (value: string) => {
-    const s = setupRef.current
-    const mod = await s.load()
-    sw.hold()
+  /** Join (the plan's move confirmed, or nothing to move). The switch starts before any await. */
+  const join = async (value: string, move: boolean) => {
+    switchStore({ retire: move })
     let ok = false
     try {
-      ok = await mod.joinSync(value, inner, settings, s.storageFor, todayRef.current())
+      await sw.drain()
+      const s = setupRef.current
+      ok = await (await s.load()).joinSync(value, inner, settings, s.storageFor, todayRef.current())
     } finally {
       if (ok) restart()
       else {
+        viewGiven.current = false
         sw.set(inner)
         setBusy(false)
       }
     }
-  }, [inner, settings, sw, restart])
+  }
 
-  const onJoin = useCallback((value: string) => {
-    setBusy(true)
-    void (async () => {
+  const props: SyncSettingsProps = {
+    state, code, busy,
+    onStart: () => task('start syncing', async () => {
       const s = setupRef.current
-      try {
-        const mod = await s.load()
-        const plan = await mod.joinPlan(value, inner, s.storageFor, todayRef.current())
-        if (plan === 'invalid') {
-          await log('that is not a pairing code; nothing changed')
-          setBusy(false)
-        } else if (plan === 'move') {
-          setAsking(value)
-        } else await join(value)
-      } catch (e) {
-        await log(`could not join: ${reasonOf(e)}`)
+      await (await s.load()).beginSync(settings, s.baseUrl, s.deps)
+      restart()
+    }),
+    onJoin: (value) => task('join', async () => {
+      const s = setupRef.current
+      const plan = await (await s.load()).joinPlan(value, inner, s.storageFor, todayRef.current())
+      if (plan.kind === 'move') setAsking({ code: value, dir: plan.dir })
+      else if (plan.kind !== 'invalid') await join(value, false)
+      else {
+        await log('that is not a pairing code; nothing changed')
         setBusy(false)
       }
-    })()
-  }, [inner, log, join])
+    }),
+    onRotate: () => task('make a new code', async () => {
+      await session.current?.rotate()
+      restart()
+    }),
+    onStop: () => task('stop syncing', async () => {
+      await settings.set('syncCode', null)
+      restart()
+    }),
+  }
 
-  const onRotate = useCallback(() => {
-    const current = session.current
-    if (!current) return
-    setBusy(true)
-    void current.rotate().then(restart, async (e) => {
-      await log(`could not make a new code: ${reasonOf(e)}`)
-      setBusy(false)
-    })
-  }, [log, restart])
-
-  const onStop = useCallback(() => {
-    setBusy(true)
-    void settings.set('syncCode', null).then(restart, async (e) => {
-      await log(`could not stop syncing: ${reasonOf(e)}`)
-      setBusy(false)
-    })
-  }, [settings, log, restart])
-
-  const dialog = asking === null ? null : {
-    today: todayRef.current(),
+  const dialog = asking && {
+    dir: asking.dir,
     onConfirm: () => {
       setAsking(null)
-      void join(asking).catch(async (e) => {
-        await log(`could not join: ${reasonOf(e)}`)
-        setBusy(false)
-      })
+      task('join', () => join(asking.code, true))
     },
     onCancel: () => {
       setAsking(null)
@@ -234,6 +272,5 @@ export function useSync(inner: FileStore, settings: Settings, setup: SyncSetup, 
     },
   }
 
-  const props: SyncSettingsProps = { state, code, busy, onStart, onJoin, onRotate, onStop }
   return { store, props, dialog }
 }

@@ -8,7 +8,11 @@ import type { SyncStatus } from '../sync/connection'
 import type { SyncDeps, SyncSession } from '../sync/start'
 import { MemoryDocStorage } from '../sync/storage'
 import { MemorySettings } from './settings'
-import type { SyncModule, SyncSetup } from './useSync'
+import { StoreSwitch, type SyncModule, type SyncSetup } from './useSync'
+import type { BoardApi } from './Board'
+import { addInboxItem } from '../model/inbox'
+import { editTask } from '../model/tasks'
+import { Space } from '../sync/space'
 
 const NOW = new Date(2026, 11, 7, 10, 0)
 const TODAY = '2026-12-07'
@@ -46,7 +50,10 @@ class QuietSocket {
   close() {}
 }
 
-function setup(opts: { files?: Record<string, string>; settings?: MemorySettings; load?: () => Promise<SyncModule>; deps?: Partial<SyncDeps> } = {}) {
+function setup(opts: {
+  files?: Record<string, string>; settings?: MemorySettings; load?: () => Promise<SyncModule>; deps?: Partial<SyncDeps>
+  onReady?: (api: BoardApi) => void; startTimeoutMs?: number
+} = {}) {
   const store = new MemoryFileStore(opts.files ?? seed())
   const settings = opts.settings ?? new MemorySettings()
   const docs = new Map<string, MemoryDocStorage>()
@@ -65,8 +72,9 @@ function setup(opts: { files?: Record<string, string>; settings?: MemorySettings
       socket: () => new QuietSocket() as unknown as WebSocket,
       ...opts.deps,
     },
+    startTimeoutMs: opts.startTimeoutMs,
   }
-  render(<App store={store} settings={settings} now={() => NOW} sync={sync} />)
+  render(<App store={store} settings={settings} now={() => NOW} sync={sync} onReady={opts.onReady} />)
   return { store, settings, docs, user: userEvent.setup(), loads: () => loads }
 }
 
@@ -220,7 +228,9 @@ describe('Settings → Sync (off)', () => {
     await user.click(s.getByRole('button', { name: 'Join with a code' }))
     await user.type(s.getByLabelText('Pairing code'), code(OTHER))
     await user.click(s.getByRole('button', { name: 'Join' }))
-    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Join' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveTextContent(`moved to before-sync-${TODAY}-2 inside your Flow folder`)
+    await user.click(within(dialog).getByRole('button', { name: 'Join' }))
     await waitFor(() => expect(store.files[`before-sync-${TODAY}-2/projects/garden.md`]).toBe(PROJECT))
     expect(store.files[`before-sync-${TODAY}/projects/old.md`]).toBe(PROJECT)
   })
@@ -321,5 +331,131 @@ describe('Settings → Sync (on)', () => {
       expect(line).toHaveTextContent(new RegExp(`^${text}$`))
       noScaryWords()
     }
+  })
+})
+
+describe('switching stores', () => {
+  it('a change made while joining (folder moved aside) lands in the joined space only, never with the moved-aside data', async () => {
+    let api: BoardApi | null = null
+    // Starting the joined session waits until the test lets it go (the window in question).
+    let go: () => void = () => {}
+    const gate = new Promise<void>((r) => { go = r })
+    const real = await import('../sync/start')
+    const slow: SyncModule = { ...real, startSync: async (...args) => { await gate; return real.startSync(...args) } }
+    const { user, store, docs } = setup({ onReady: (a) => { api = a }, load: async () => slow })
+    const s = await openSettings(user)
+    await user.click(s.getByRole('button', { name: 'Join with a code' }))
+    await user.type(s.getByLabelText('Pairing code'), code(OTHER))
+    await user.click(s.getByRole('button', { name: 'Join' }))
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Join' }))
+    // Straight after confirming, before the joined store has loaded: a quick capture arrives.
+    act(() => {
+      api!.apply((d) => addInboxItem(d, 'Captured while joining', TODAY))
+      // A change to the old folder's data (a project that is being moved aside).
+      api!.apply((d) => editTask(d, 'garden/t1', { title: 'Water the tulips' }, TODAY))
+    })
+    await new Promise((r) => setTimeout(r, 10))
+    go()
+    await waitFor(() => expect(s.getByText('Syncing…')).toBeInTheDocument())
+    await waitFor(() => expect(store.files['inbox.md'] ?? '').toContain('Captured while joining'))
+    expect(store.files['inbox.md']).not.toContain('Buy seeds')
+    expect(store.files[`before-sync-${TODAY}/inbox.md`]).toBe(seed()['inbox.md'])
+    expect(store.files['projects/garden.md']).toBeUndefined()
+    // The joined space holds the new item and none of the moved-aside data.
+    cleanup()
+    await new Promise((r) => setTimeout(r, 20))
+    const space = await Space.open(OTHER, docs.get(OTHER)!)
+    expect(space.text('inbox.md')).toContain('Captured while joining')
+    expect(space.text('inbox.md')).not.toContain('Buy seeds')
+    expect(space.paths()).not.toContain('projects/garden.md')
+    expect(store.files['projects/garden.md']).toBeUndefined()
+  })
+
+  it('a change made while starting to sync is kept (replayed on the reloaded data)', async () => {
+    let api: BoardApi | null = null
+    let go: () => void = () => {}
+    const gate = new Promise<void>((r) => { go = r })
+    const real = await import('../sync/start')
+    const slow: SyncModule = { ...real, startSync: async (...args) => { await gate; return real.startSync(...args) } }
+    const { user, store } = setup({ onReady: (a) => { api = a }, load: async () => slow })
+    const s = await openSettings(user)
+    await user.click(s.getByRole('button', { name: 'Start syncing' }))
+    act(() => api!.apply((d) => addInboxItem(d, 'Captured while starting', TODAY)))
+    await new Promise((r) => setTimeout(r, 10))
+    go()
+    await waitFor(() => expect(s.getByText('Syncing…')).toBeInTheDocument())
+    await waitFor(() => expect(store.files['inbox.md']).toContain('Captured while starting'))
+    expect(store.files['inbox.md']).toContain('Buy seeds')
+  })
+
+  it('a start that does not settle in time: the folder is used unsynced (one log line) and the late session is stopped', async () => {
+    const settings = new MemorySettings()
+    await settings.set('syncCode', code(SPACE))
+    let finish: (s: SyncSession) => void = () => {}
+    let stopped = false
+    const real = await import('../sync/start')
+    const fake: SyncModule = { ...real, startSync: () => new Promise<SyncSession>((r) => { finish = r }) }
+    const { user, store } = setup({ settings, load: async () => fake, startTimeoutMs: 30 })
+    const s = await openSettings(user)
+    expect(s.getByText('Sync this Flow folder with your other devices')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Board' }))
+    expect(await screen.findByText('Water the roses')).toBeInTheDocument()
+    expect(logLines(store).filter((l) => l.includes('took too long'))).toHaveLength(1)
+    finish({
+      store: new MemoryFileStore(), code: code(SPACE), status: () => 'synced', onStatus: () => () => {},
+      stop: async () => { stopped = true }, rotate: async () => code(SPACE),
+    })
+    await waitFor(() => expect(stopped).toBe(true))
+  })
+
+  it('New code: a failure to store the new code is logged as such (never the code itself)', async () => {
+    class Flaky extends MemorySettings {
+      async set(key: string, value: unknown) {
+        if (key === 'syncCode' && value === code(SPACE, SECRET2)) throw new Error('disk full')
+        return super.set(key, value)
+      }
+    }
+    const { user, store } = setup({ settings: new Flaky() })
+    const s = await openSettings(user)
+    await user.click(s.getByRole('button', { name: 'Start syncing' }))
+    await waitFor(() => expect(s.getByText('Syncing…')).toBeInTheDocument())
+    await user.click(s.getByRole('button', { name: 'New code' }))
+    await waitFor(() => expect(logLines(store).some((l) => l.includes('new code made but not stored') && l.includes('disk full'))).toBe(true))
+    expect(store.files[LOG]).not.toContain(SECRET2)
+    expect(store.files[LOG]).not.toContain(SECRET)
+    noScaryWords()
+  })
+})
+
+describe('StoreSwitch', () => {
+  it('drain waits for a write that passed the gate before hold; held operations go to the new store; retired views never write', async () => {
+    const a = new MemoryFileStore()
+    const b = new MemoryFileStore()
+    let release: () => void = () => {}
+    const slow = Object.assign(Object.create(a), {
+      write: (p: string, t: string) => new Promise<void>((r) => { release = () => { a.files[p] = t; r() } }),
+    }) as MemoryFileStore
+    const sw = new StoreSwitch(slow)
+    const old = sw.view()
+    const inFlight = old.write('inbox.md', 'old')
+    await Promise.resolve()
+    sw.hold({ retire: true })
+    const fresh = sw.view()
+    let drained = false
+    const d = sw.drain().then(() => { drained = true })
+    await new Promise((r) => setTimeout(r, 5))
+    expect(drained).toBe(false)
+    release()
+    await d
+    await inFlight
+    expect(a.files['inbox.md']).toBe('old')
+    const heldOld = old.write('notes.md', 'from old data')
+    const heldNew = fresh.write('notes.md', 'new')
+    sw.set(b)
+    await Promise.all([heldOld, heldNew])
+    expect(b.files['notes.md']).toBe('new')
+    await old.write('x.md', 'late')
+    expect(b.files['x.md']).toBeUndefined()
+    expect(await old.read('notes.md')).toBe('new')
   })
 })

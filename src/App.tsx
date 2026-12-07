@@ -32,7 +32,7 @@ function SyncedApp({ sync, ...props }: Props & { sync: SyncSetup }) {
   return (
     <>
       <Board {...props} store={current} sync={syncProps} />
-      {dialog && <Suspense fallback={null}><JoinDialog today={dialog.today} onConfirm={dialog.onConfirm} onCancel={dialog.onCancel} /></Suspense>}
+      {dialog && <Suspense fallback={null}><JoinDialog folder={dialog.dir} onConfirm={dialog.onConfirm} onCancel={dialog.onCancel} /></Suspense>}
     </>
   )
 }

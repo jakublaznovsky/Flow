@@ -101,7 +101,12 @@ export async function startSync(
         await opened.flush().catch(() => {})
         const next = await (deps.rotate ?? rotateSecret)(baseUrl, pairing)
         const nextCode = encodeCode(next)
-        await settings.set(SYNC_CODE, nextCode)
+        try {
+          await settings.set(SYNC_CODE, nextCode)
+        } catch (e) {
+          // The server already has the new secret: this device's old code no longer works.
+          throw new Error(`new code made but not stored on this device (${reasonOf(e)}); the old code no longer works, files stay as they are`)
+        }
         return nextCode
       },
     }
@@ -149,12 +154,15 @@ async function hasData(inner: FileStore, path: string, today: ISODate): Promise<
   return true
 }
 
-export async function joinPlan(code: string, inner: FileStore, storageFor: (spaceId: string) => DocStorage, today: ISODate): Promise<JoinPlan> {
+/** How `code` would be joined; for `move`, the folder the files would go to. */
+export async function joinPlan(
+  code: string, inner: FileStore, storageFor: (spaceId: string) => DocStorage, today: ISODate,
+): Promise<{ kind: Exclude<JoinPlan, 'move'> } | { kind: 'move'; dir: string }> {
   const pairing = decodeCode(code)
-  if (!pairing) return 'invalid'
-  if ((await storageFor(pairing.spaceId).keys()).length > 0) return 'rejoin'
-  for (const path of await syncedFiles(inner)) if (await hasData(inner, path, today)) return 'move'
-  return 'fresh'
+  if (!pairing) return { kind: 'invalid' }
+  if ((await storageFor(pairing.spaceId).keys()).length > 0) return { kind: 'rejoin' }
+  for (const path of await syncedFiles(inner)) if (await hasData(inner, path, today)) return { kind: 'move', dir: await asideDir(inner, today) }
+  return { kind: 'fresh' }
 }
 
 /** `before-sync-<today>` (or `-2`, `-3`… when that folder already holds files). */
@@ -179,11 +187,11 @@ export async function joinSync(
   code: string, inner: FileStore, settings: Settings, storageFor: (spaceId: string) => DocStorage, today: ISODate,
 ): Promise<boolean> {
   const plan = await joinPlan(code, inner, storageFor, today)
-  if (plan === 'invalid') {
+  if (plan.kind === 'invalid') {
     await logIssue(inner, 'sync', 'that is not a pairing code; nothing changed')
     return false
   }
-  if (plan === 'move') {
+  if (plan.kind === 'move') {
     try {
       const dir = await asideDir(inner, today)
       const files = await syncedFiles(inner)

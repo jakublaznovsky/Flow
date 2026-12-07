@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom'
  * Cancel, Tab stays inside, Escape or a backdrop click cancels, keys never reach app shortcuts.
  * Shown only when joining a space new to this device over a folder that has data.
  */
-export default function JoinDialog({ today, onConfirm, onCancel }: { today: string; onConfirm: () => void; onCancel: () => void }) {
+export default function JoinDialog({ folder, onConfirm, onCancel }: { folder: string; onConfirm: () => void; onCancel: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
   const cancelRef = useRef<HTMLButtonElement>(null)
   const cancelCb = useRef(onCancel)
@@ -46,7 +46,7 @@ export default function JoinDialog({ today, onConfirm, onCancel }: { today: stri
       >
         <h2 id="join-sync-title">Join this sync space?</h2>
         <p id="join-sync-text">
-          This folder's current files will be moved to before-sync-{today} inside your Flow folder, then the synced files
+          This folder's current files will be moved to {folder} inside your Flow folder, then the synced files
           will be downloaded.
         </p>
         <div className="modal-actions">

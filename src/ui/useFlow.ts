@@ -40,6 +40,10 @@ export function useFlow(store: FileStore, settings: Settings, now: () => Date = 
   // The text each file had when its data came from the folder (or was last written): the `base` of
   // its next save, so a store that merges (sync) keeps changes the data has not seen yet.
   const texts = useRef(new Map<string, string>())
+  // Changes made while there is no data for the current store (before its first load, or after the
+  // store was switched and before it has loaded): replayed in order on the loaded data.
+  const queued = useRef<((d: FlowData) => Change)[]>([])
+  const applyRef = useRef<(fn: (d: FlowData) => Change) => void>(() => {})
   const [data, setData] = useState<FlowData | null>(null)
   const [today, setToday] = useState<ISODate>(todayRef.current)
   const [filter, setFilter] = useState<string | null>(null)
@@ -49,6 +53,10 @@ export function useFlow(store: FileStore, settings: Settings, now: () => Date = 
   useEffect(() => {
     let cancelled = false
     let unwatch: (() => void) | undefined
+    // A new store (sync switched it): the data read from the previous one must never be saved here.
+    dataRef.current = null
+    texts.current = new Map()
+    pending.current.clear()
     ;(async () => {
       await ensureFolder(store)
       const read = new Map<string, string>()
@@ -61,6 +69,7 @@ export function useFlow(store: FileStore, settings: Settings, now: () => Date = 
       setData(loaded)
       if (savedOrder) setOrderState(savedOrder)
       if (savedLast) setLastProject(savedLast)
+      for (const fn of queued.current.splice(0)) applyRef.current(fn)
       const un = await store.watch((paths) => {
         const cur = dataRef.current
         if (!cur) return
@@ -117,7 +126,10 @@ export function useFlow(store: FileStore, settings: Settings, now: () => Date = 
 
   const apply = useCallback((fn: (d: FlowData) => Change) => {
     const cur = dataRef.current
-    if (!cur) return
+    if (!cur) {
+      queued.current.push(fn)
+      return
+    }
     const change = fn(cur)
     if (change.changed.length === 0) return
     applyLog.current.push({ n: ++applyCount.current, paths: change.changed })
@@ -134,6 +146,7 @@ export function useFlow(store: FileStore, settings: Settings, now: () => Date = 
       for (const path of failed) pending.current.add(path)
     })
   }, [store])
+  applyRef.current = apply
 
   /**
    * Delete a project: after earlier saves, its file moves to deleted/ (copy, then remove); only
