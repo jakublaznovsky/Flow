@@ -4,8 +4,11 @@ import { Scalar } from 'yaml'
 import { classify } from '../storage/flowRepo'
 import { joinFrontmatter, splitFrontmatter } from '../storage/frontmatter'
 
-/** The twin of one synced file: its YAML frontmatter as JSON values and its Markdown body (Automerge text). */
-export type Twin = { frontmatter: Record<string, unknown>; body: string }
+/**
+ * The twin of one synced file: its YAML frontmatter as JSON values, its Markdown body (Automerge
+ * text) and the file kind (`day`, `project`, …, set in genesis from the path; never rendered).
+ */
+export type Twin = { frontmatter: Record<string, unknown>; body: string; kind?: string }
 
 type Obj = Record<string, unknown>
 /** A map or list inside the document (an Automerge proxy) or a plain value being built. */
@@ -33,8 +36,8 @@ const SKELETONS: Record<string, string[]> = {
   inbox: ['items'],
   calendar: ['items'],
 }
-/** Top-level lists that exist in a twin from genesis on; a file without one means "empty", never "delete". */
-const KNOWN_LISTS = new Set(Object.values(SKELETONS).flat())
+/** The kind's top-level lists: they exist from genesis on; a file without one means "empty", never "delete". */
+const listsOf = (kind: unknown): string[] => (typeof kind === 'string' && SKELETONS[kind]) || []
 
 /**
  * The first change of a document: identical bytes on every device for the same inputs, so two
@@ -44,10 +47,10 @@ const KNOWN_LISTS = new Set(Object.values(SKELETONS).flat())
  */
 export function genesis(spaceId: string, docKey: string): Uint8Array {
   const kind = docKey.startsWith('f:') ? classify(docKey.slice(2))?.kind : undefined
-  const lists = (kind && SKELETONS[kind]) || []
   const doc = Automerge.change(Automerge.init<Twin>({ actor: actorFor(spaceId + '\0' + docKey) }), { time: 0 }, (d) => {
+    if (kind) d.kind = kind
     d.frontmatter = {}
-    for (const k of lists) d.frontmatter[k] = []
+    for (const k of listsOf(kind)) d.frontmatter[k] = []
     d.body = ''
   })
   return Automerge.save(doc)
@@ -76,18 +79,28 @@ const quoted = (s: string): Scalar => {
 }
 
 /**
- * Keep the first item of each id in a list of id'd maps (concurrent moves of one item on two
- * devices leave it twice; position order is the same on every device, so all keep the same copy).
+ * Indexes of later exact copies in a list of id'd maps: an item whose id AND content equal an
+ * earlier item's (the same reorder made on two devices leaves the moved item twice; position order
+ * is the same on every device, so all drop the same copy). Items that share an id but differ are
+ * kept: a file may repeat an id, and Flow's parsers give the later one a fresh id.
  */
-function dedupeById<T>(list: T[]): T[] {
-  if (!list.every((x) => isObj(x) && typeof x.id === 'string' && x.id !== '')) return list
-  const seen = new Set<string>()
-  return list.filter((x) => {
+function duplicateIndexes(list: unknown[]): number[] {
+  if (!list.every((x) => isObj(x) && typeof x.id === 'string' && x.id !== '')) return []
+  const seen = new Map<string, Set<string>>()
+  const extra: number[] = []
+  list.forEach((x, i) => {
     const id = (x as Obj).id as string
-    if (seen.has(id)) return false
-    seen.add(id)
-    return true
+    const key = canon(x)
+    const copies = seen.get(id) ?? new Set<string>()
+    if (copies.has(key)) extra.push(i)
+    else seen.set(id, copies.add(key))
   })
+  return extra
+}
+
+function dedupeById<T>(list: T[]): T[] {
+  const extra = new Set(duplicateIndexes(list))
+  return extra.size === 0 ? list : list.filter((_, i) => !extra.has(i))
 }
 
 /** The document's frontmatter as plain values, duplicate ids removed (what applyText and rendering see). */
@@ -103,7 +116,7 @@ function view(v: unknown): unknown {
  * The frontmatter as Flow writes it: key order, `time` values and a calendar file's `week`
  * double-quoted, and the empty lists Flow omits left out (a day's `focus`, a task's `steps`).
  */
-function render(frontmatter: Obj): Obj {
+function render(frontmatter: Obj, kind: unknown): Obj {
   const walk = (v: unknown, inTasks: boolean): unknown => {
     if (Array.isArray(v)) return v.map((x) => walk(x, false))
     if (!isObj(v)) return v
@@ -118,21 +131,21 @@ function render(frontmatter: Obj): Obj {
   const out: Obj = {}
   for (const k of sortKeys(frontmatter)) {
     const x = frontmatter[k]
-    if (k === 'focus' && Array.isArray(x) && x.length === 0) continue
-    out[k] = k === 'tasks' && Array.isArray(x) ? x.map((t) => walk(t, true)) : walk(x, false)
+    if (kind === 'day' && k === 'focus' && Array.isArray(x) && x.length === 0) continue
+    out[k] = kind === 'project' && k === 'tasks' && Array.isArray(x) ? x.map((t) => walk(t, true)) : walk(x, false)
   }
-  // A calendar week file (week + items) quotes its week; a review's week stays plain.
-  if (typeof frontmatter.week === 'string' && hasOwn(frontmatter, 'items')) out.week = quoted(frontmatter.week)
+  // A calendar week file quotes its week; a review's week stays plain.
+  if (kind === 'calendar' && typeof frontmatter.week === 'string') out.week = quoted(frontmatter.week)
   return out
 }
 
 /** The file text of a twin. Empty frontmatter renders as the bare body (as Flow writes `notes.md`). */
 export function twinToText(doc: Automerge.Doc<Twin>): string {
-  const { frontmatter, body } = Automerge.toJS(doc)
+  const { frontmatter, body, kind } = Automerge.toJS(doc)
   const fm = isObj(frontmatter) ? (view(frontmatter) as Obj) : {}
   const text = typeof body === 'string' ? body : ''
   if (Object.keys(fm).length === 0 && !/^(?:﻿)?(?:[ \t\r]*\n)*---[ \t\r]*(?:\n|$)/.test(text)) return text
-  return joinFrontmatter(render(fm), text)
+  return joinFrontmatter(render(fm, kind), text)
 }
 
 // --- Minimal diff --------------------------------------------------------------------------------
@@ -287,22 +300,15 @@ function diffIdList(list: unknown[], base: (Obj & { id: string })[], after: (Obj
   }
 }
 
-/** Delete later copies of an id from a document list (see `dedupeById`). */
+/** Delete later exact copies from a document list (see `duplicateIndexes`). */
 function removeDuplicateIds(list: unknown[]): void {
-  const seen = new Set<string>()
-  const extra: number[] = []
-  list.forEach((x, i) => {
-    if (!isObj(x) || typeof x.id !== 'string' || x.id === '') return
-    if (seen.has(x.id)) extra.push(i)
-    else seen.add(x.id)
-  })
-  for (const i of extra.reverse()) list.splice(i, 1)
+  for (const i of duplicateIndexes(list).reverse()) list.splice(i, 1)
 }
 
 /** Every id'd list in the document, recursively, loses its duplicate ids. */
 function removeAllDuplicateIds(v: unknown): void {
   if (Array.isArray(v)) {
-    if (v.every((x) => isObj(x) && typeof x.id === 'string' && x.id !== '')) removeDuplicateIds(v)
+    removeDuplicateIds(v)
     for (const x of v) removeAllDuplicateIds(x)
   } else if (isObj(v)) for (const k of Object.keys(v)) removeAllDuplicateIds(v[k])
 }
@@ -377,6 +383,8 @@ const lines = (t: string): string[] => (t === '' ? [] : t.split(/(?<=\n)/))
  * has not seen), each changed hunk (base lines → after lines) is mapped onto the current body by
  * the base lines it replaces, and only those lines are replaced, so edits elsewhere (even on the
  * next line) survive. A hunk whose base lines are all gone or changed there is inserted (the edit wins).
+ * Known v1 limit: a hunk replaces everything between its first and last mapped lines, so a line
+ * another device inserted inside that span (unseen here) is lost.
  */
 function diffBody(d: Twin, base: string, current: string, after: string): void {
   if (base === after) return
@@ -426,10 +434,10 @@ function diffBody(d: Twin, base: string, current: string, after: string): void {
  * when the text lacks it; every task has a `steps` list from its creation, so two devices adding a
  * first step share it. Rendering leaves the empty ones out again where Flow does.
  */
-function normalize(data: Obj, docFm: Obj): Obj {
+function normalize(data: Obj, docFm: Obj, kind: unknown): Obj {
   const out: Obj = { ...data }
-  for (const k of KNOWN_LISTS) if (!hasOwn(out, k) && Array.isArray(docFm[k])) out[k] = []
-  if (Array.isArray(docFm.tasks) && Array.isArray(out.tasks)) {
+  for (const k of listsOf(kind)) if (!hasOwn(out, k) && Array.isArray(docFm[k])) out[k] = []
+  if (kind === 'project' && Array.isArray(out.tasks)) {
     out.tasks = out.tasks.map((t) => (isObj(t) && !hasOwn(t, 'steps') ? { ...t, steps: [] } : t))
   }
   return out
@@ -455,9 +463,9 @@ export function applyText(doc: Automerge.Doc<Twin>, before: string | null, after
   const cur = Automerge.toJS(doc)
   const curFm = isObj(cur.frontmatter) ? (view(cur.frontmatter) as Obj) : {}
   const curBody = typeof cur.body === 'string' ? cur.body : ''
-  const next = { data: normalize(parsed.data, curFm), body: parsed.body }
+  const next = { data: normalize(parsed.data, curFm, cur.kind), body: parsed.body }
   const raw = before === null ? { data: curFm, body: curBody } : splitFrontmatter(before)
-  const base = { data: normalize(raw.data, curFm), body: raw.body }
+  const base = { data: normalize(raw.data, curFm, cur.kind), body: raw.body }
   if (base.body === next.body && same(base.data, next.data)) return doc
   return Automerge.change(doc, (d) => {
     if (!isObj(d.frontmatter)) d.frontmatter = plain(next.data) as Obj

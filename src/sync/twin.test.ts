@@ -448,3 +448,67 @@ describe('id lists under concurrency', () => {
     expect(titles(out)).toEqual(['t1:A'])
   })
 })
+
+// Regression tests from the task 2 re-review.
+describe('repeated ids in a file', () => {
+  it('two different tasks with the same id both survive', () => {
+    const t = `---\ntitle: P\nstatus: active\ncolor: "#e5484d"\ncreated: 2026-11-03\ntasks:\n  - id: t1\n    title: First\n    status: todo\n    created: 2026-11-03\n  - id: t1\n    title: Second different\n    status: todo\n    created: 2026-11-03\n---\n`
+    const out = twinToText(fromText('projects/p.md', t))
+    expect(out).toBe(t)
+    expect(parseProject('p', out, today).tasks.map((x) => x.title)).toEqual(['First', 'Second different'])
+  })
+  it('two different calendar items with the same id both survive', () => {
+    const t = `---\nweek: "2026-W50"\nitems:\n  - id: c1\n    title: Swim\n    date: 2026-12-10\n    time: "18:00-19:30"\n  - id: c1\n    title: Dentist\n    date: 2026-12-11\n    time: "08:15-09:00"\n---\n`
+    expect(twinToText(fromText('calendar/2026-W50.md', t))).toBe(t)
+  })
+  it('a later save keeps both, and an exact copy is still removed', () => {
+    const t = `---\nitems:\n  - id: i1\n    text: One\n    created: 2026-11-03\n  - id: i1\n    text: Two\n    created: 2026-11-03\n---\n`
+    const doc = fromText('inbox.md', t)
+    const saved = applyText(doc, t, t.replace('text: Two', 'text: Two!'))
+    expect(parseInbox(twinToText(saved), today).items.map((i) => i.text)).toEqual(['One', 'Two!'])
+  })
+  it('different reorders on two devices converge to the same text', () => {
+    const p = 'projects/p.md'
+    const t0 = `---\ntitle: P\nstatus: active\ncolor: "#e5484d"\ncreated: 2026-11-03\ntasks:\n` +
+      ['t1', 't2', 't3'].map((i) => `  - id: ${i}\n    title: ${i}\n    status: todo\n    created: 2026-11-03\n`).join('') + '---\n'
+    const pr = parseProject('p', t0, today)
+    const base = fromText(p, t0)
+    const a = applyText(Automerge.clone(base), t0, serializeProject({ ...pr, tasks: [pr.tasks[2], pr.tasks[0], pr.tasks[1]] }))
+    const b = applyText(Automerge.clone(base), t0, serializeProject({ ...pr, tasks: [pr.tasks[1], pr.tasks[2], pr.tasks[0]] }))
+    const ab = twinToText(Automerge.merge(Automerge.clone(a), b))
+    expect(ab).toBe(twinToText(Automerge.merge(Automerge.clone(b), a)))
+    expect(new Set(parseProject('p', ab, today).tasks.map((t) => t.id)).size).toBe(3)
+  })
+})
+
+describe('list rules apply only to the file kind', () => {
+  it('an unknown top-level items list removed from a project is deleted', () => {
+    const t0 = `---\ntitle: P\nstatus: active\ncolor: "#e5484d"\ncreated: 2026-11-03\ntasks: []\nitems:\n  - a\n---\n`
+    const t1 = t0.replace('items:\n  - a\n', '')
+    expect(twinToText(applyText(fromText('projects/p.md', t0), t0, t1))).toBe(t1)
+  })
+  it('an unknown empty focus list in inbox.md is kept', () => {
+    // (Key order follows the global ranking, so the unknown `focus` sorts first; its value is what counts.)
+    const t = `---\nitems: []\nfocus: []\n---\n`
+    expect(twinToText(fromText('inbox.md', t))).toBe(`---\nfocus: []\nitems: []\n---\n`)
+  })
+  it('the kind never appears in the text, and empty files of each kind round-trip', () => {
+    for (const [p, t] of [['days/2026-12-07.md', '---\ndate: 2026-12-07\nplanned: []\ndone: []\n---\n'], ['inbox.md', '---\nitems: []\n---\n'],
+      ['calendar/2026-W50.md', '---\nweek: "2026-W50"\nitems: []\n---\n'],
+      ['projects/p.md', '---\ntitle: P\nstatus: active\ncolor: "#e5484d"\ncreated: 2026-11-03\ntasks: []\n---\n'],
+      ['reviews/2026-W49.md', '---\nweek: 2026-W49\n---\n'], ['notes.md', '']] as const) {
+      expect(twinToText(fromText(p, t))).toBe(t)
+      expect(Automerge.toJS(fresh(p)).kind).toBeDefined()
+    }
+  })
+})
+
+describe('body known limits', () => {
+  it('KNOWN LIMIT: a remote line inserted inside a stale local hunk is lost', () => {
+    const t0 = 'a\nb\nc\nd\n'
+    const base = fromText('notes.md', t0)
+    const remote = applyText(Automerge.clone(base), t0, 'a\nb\nR\nc\nd\n')
+    const saved = applyText(Automerge.merge(Automerge.clone(base), remote), t0, 'a\nB\nC\nd\n')
+    expect(twinToText(saved)).toBe('a\nB\nC\nd\n')
+  })
+})
