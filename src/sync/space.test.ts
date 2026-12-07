@@ -530,4 +530,57 @@ describe('Space', () => {
     held.stop()
     expect(a.settled()).toBe(false)
   })
+  it('freezes once a received index has a newer schema: no reports, nothing sent', async () => {
+    // A remote holding notes.md, its index at schema `schema` (raw Automerge docs, like the server).
+    async function remoteWith(schema: number) {
+      const src = new MemoryDocStorage()
+      const a = await Space.open('s1', src)
+      a.setText('notes.md', null, 'A note.\n')
+      await a.close()
+      const docs = new Map<string, Automerge.Doc<unknown>>()
+      docs.set('f:notes.md', Automerge.load(src.docs.get('f:notes.md')!))
+      docs.set('index', Automerge.change(Automerge.load<{ schema: number }>(src.docs.get('index')!), (d) => { d.schema = schema }))
+      return docs
+    }
+    async function run(schema: number) {
+      const docs = await remoteWith(schema)
+      const states = new Map<string, Automerge.SyncState>()
+      const b = await Space.open('s1', new MemoryDocStorage())
+      const seen: string[][] = []
+      b.onRemote((p) => seen.push(p))
+      let sent = 0
+      const reply = (k: string) => {
+        const [st, msg] = Automerge.generateSyncMessage(docs.get(k)!, states.get(k) ?? Automerge.initSyncState())
+        states.set(k, st)
+        if (msg) queueMicrotask(() => b.receive(k, msg))
+      }
+      b.attach({
+        send(k, m) {
+          sent++
+          queueMicrotask(() => {
+            const [d, st] = Automerge.receiveSyncMessage(docs.get(k) ?? Automerge.init(), states.get(k) ?? Automerge.initSyncState(), m)
+            docs.set(k, d)
+            states.set(k, st)
+            reply(k)
+          })
+        },
+      })
+      await settle() // the index exchange
+      const sentAfterIndex = sent
+      reply('f:notes.md')
+      await settle()
+      return { b, seen, sentAfterIndex, get sent() { return sent } }
+    }
+
+    const ok = await run(1) // control: the same flow at schema 1 reports and answers
+    expect(ok.seen.flat()).toContain('notes.md')
+    expect(ok.sent).toBeGreaterThan(ok.sentAfterIndex)
+
+    const frozen = await run(2)
+    expect(frozen.b.schema()).toBe(2)
+    expect(frozen.seen).toEqual([])
+    expect(frozen.sent).toBe(frozen.sentAfterIndex)
+    frozen.b.setText('inbox.md', null, INBOX)
+    expect(frozen.sent).toBe(frozen.sentAfterIndex)
+  })
 })

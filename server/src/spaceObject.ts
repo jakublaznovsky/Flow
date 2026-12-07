@@ -94,7 +94,11 @@ export class SpaceObject extends DurableObject<Env> {
       if (frame.schema > SCHEMA) return this.deny(ws, 'schema')
       ws.serializeAttachment({ authed: true } satisfies Attachment)
       this.send(ws, { t: 'ok' })
-      for (const key of this.storedKeys()) this.sendFor(ws, key) // the peer may not know these docs yet
+      // The peer may not know these docs yet. The index goes last on purpose: a client counts as
+      // synced only once the index is answered, so every other stored doc has been announced by then.
+      const keys = this.storedKeys()
+      for (const key of keys) if (key !== 'index') this.sendFor(ws, key)
+      if (keys.includes('index')) this.sendFor(ws, 'index')
       return
     }
     if (frame?.t !== 'sync') return // malformed or unexpected frames are ignored

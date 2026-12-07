@@ -246,6 +246,23 @@ describe('sync', () => {
     c.close()
   })
 
+  it('announces the index last after ok, whatever the keys sort as', async () => {
+    const id = await createSpace('k')
+    const a = await Client.joined(id, 'k')
+    for (const doc of ['f:a.md', 'index', 'zz']) a.change(doc, (d) => { d.x = doc })
+    const stored = (k: string) => a.frames.some((f) => f.t === 'sync' && f.doc === k
+      && JSON.stringify([...Automerge.decodeSyncMessage(fromBase64(f.msg)!).heads].sort()) === JSON.stringify([...Automerge.getHeads(a.docs.get(k)!)].sort()))
+    await until(() => ['f:a.md', 'index', 'zz'].every(stored), 'the server reports having each doc')
+    a.close()
+    const b = await Client.joined(id, 'k')
+    await until(() => b.frames.filter((f) => f.t === 'sync').length >= 3, 'announcement')
+    const announced = b.frames.filter((f): f is Extract<Frame, { t: 'sync' }> => f.t === 'sync').slice(0, 3).map((f) => f.doc)
+    expect(announced).toHaveLength(3)
+    expect(announced[2]).toBe('index')
+    expect(new Set(announced)).toEqual(new Set(['f:a.md', 'index', 'zz']))
+    b.close()
+  })
+
   it('merges two clients that created the same doc from the shared genesis', async () => {
     const id = await createSpace('k')
     const a = await Client.joined(id, 'k')

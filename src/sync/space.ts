@@ -1,5 +1,6 @@
 import * as Automerge from '@automerge/automerge'
 import { isSyncedPath } from './paths'
+import { SCHEMA } from './protocol'
 import type { DocStorage } from './storage'
 import { applyText, docIdFor, genesis, indexGenesis, twinToText, type Twin } from './twin'
 
@@ -177,7 +178,8 @@ export class Space {
    * peer has exactly this version and this space has everything the peer told it about. False for a
    * document the peer has not answered for yet, and after any local change until the peer reports
    * having it. (A document the peer holds but has not mentioned yet cannot be seen here; the server
-   * announces those right after `ok`, before it answers anything this space sent.)
+   * announces those right after `ok`, index last, before it answers anything this space sent, so
+   * the index settles only after they have arrived; see server/src/spaceObject.ts.)
    */
   settled(except?: ReadonlySet<string>): boolean {
     if (!this.peer) return false
@@ -190,9 +192,13 @@ export class Space {
     return true
   }
 
-  /** A sync message from the peer about `docKey` (unknown keys and messages without a session are ignored). */
+  /**
+   * A sync message from the peer about `docKey` (unknown keys and messages without a session are
+   * ignored). Once the index has a schema newer than `SCHEMA` the space is frozen: later messages are
+   * ignored and nothing is sent or reported (see `frozen`).
+   */
   receive(docKey: string, msg: Uint8Array): void {
-    if (!this.peer) return
+    if (!this.peer || this.frozen()) return
     const path = pathOf(docKey)
     if (docKey !== INDEX && !path) return
     const old: Automerge.Doc<unknown> = docKey === INDEX ? this.index : this.docs.get(docKey) ?? this.fresh(docKey)
@@ -220,6 +226,11 @@ export class Space {
         if (wasLive || this.live.has(path!)) report.add(path!)
       }
     }
+    // A newer schema (from this message or before): frozen for this Flow version, so nothing is
+    // reported or answered. Known gap (for the file store): the server announces file documents
+    // before the index, so files can be reported before the newer index arrives; whoever writes
+    // files must check `schema()` at write time too.
+    if (this.frozen()) return
     this.sendFor(docKey)
     if (report.size > 0) {
       const paths = [...report].sort()
@@ -313,6 +324,11 @@ export class Space {
     for (const p of [...this.live]) if (!(p in files)) this.live.delete(p)
   }
 
+  /** The index says a schema newer than this Flow knows: no more sync messages in or out, no reports. */
+  private frozen(): boolean {
+    return this.schema() > SCHEMA
+  }
+
   private state(docKey: string): Automerge.SyncState {
     return this.states.get(docKey) ?? Automerge.initSyncState()
   }
@@ -334,7 +350,7 @@ export class Space {
 
   /** Send the next sync message about `docKey`, if the peer is missing anything. */
   private sendFor(docKey: string): void {
-    if (!this.peer) return
+    if (!this.peer || this.frozen()) return
     const doc: Automerge.Doc<unknown> | undefined = docKey === INDEX ? this.index : this.docs.get(docKey)
     if (!doc) return
     const [state, msg] = Automerge.generateSyncMessage(doc, this.state(docKey))

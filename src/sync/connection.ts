@@ -18,6 +18,8 @@ export type ConnectionOptions = {
 }
 
 const FIRST_RETRY_MS = 1000
+/** From opening a socket to `ok`; past it the socket is closed and retried like any other close. */
+const HELLO_TIMEOUT_MS = 15_000
 const MAX_RETRY_MS = 60_000
 /** After the server closes every socket for a rotation: come back quickly (the old secret is then denied). */
 const ROTATED_RETRY_MS = 200
@@ -70,11 +72,20 @@ export async function rotate(baseUrl: string, p: Pairing): Promise<Pairing> {
  * `ok`); a close for a rotation (4001) retries after 200 ms without growing the delay; the window
  * `online` event retries at once. `denied` and `outdated` end the connection (no retries).
  * Going offline is logged once per offline streak (again only after an `ok`), never for a rotation.
+ * No `ok` within 15 s of opening the socket counts as a close (offline, back-off).
+ * A space whose index already has a newer schema goes straight to `outdated` on `start` (no socket);
+ * one that receives such an index mid-session ends `outdated` (the Space itself freezes then).
  *
  * Status rule: after `ok` the status is `synced` exactly when `space.settled(refused)` holds,
  * re-checked after every frame received and every frame sent (a local edit sends one, so it shows
  * `syncing` until the server reports having it). Documents the server refused (too large) are left
- * out of that check for the rest of the connection; each is reported once.
+ * out of that check for the rest of the connection; each is reported once. A document the server
+ * cannot load (it never answers for it) or whose message fails to apply here keeps the status at
+ * `syncing`: safe and honest, as that document really is not in sync.
+ *
+ * Soundness relies on the server announcing every stored document right after `ok` with the index
+ * last (server/src/spaceObject.ts): the index cannot settle before that announcement ends, so
+ * documents this device has never heard of have arrived by then.
  *
  * Frames and closes from a socket that has been replaced or stopped are ignored. `start` after
  * `stop` does nothing (make a new Connection).
@@ -90,6 +101,7 @@ export class Connection {
   private current: SyncStatus = 'offline'
   private retryMs = FIRST_RETRY_MS
   private timer: ReturnType<typeof setTimeout> | null = null
+  private helloTimer: ReturnType<typeof setTimeout> | null = null
   private started = false
   private stopped = false
   /** True while handling a frame (sends then are checked once, at the end). */
@@ -115,6 +127,7 @@ export class Connection {
   start(): void {
     if (this.started || this.stopped) return
     this.started = true
+    if (this.space.schema() > SCHEMA) return this.end('outdated', `sync: the space uses schema ${this.space.schema()}; update Flow to keep syncing`)
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('online', this.online)
     this.set('syncing')
     this.connect()
@@ -156,6 +169,13 @@ export class Connection {
     }
     this.ws = ws
     this.authed = false
+    this.helloTimer = setTimeout(() => {
+      this.helloTimer = null
+      if (ws !== this.ws) return
+      this.ws = null
+      try { ws.close(1000) } catch { /* already closed */ }
+      this.onClosed(1006, 'no answer to hello within 15 s')
+    }, HELLO_TIMEOUT_MS)
     ws.onopen = () => {
       if (ws === this.ws) this.sendFrame(ws, { t: 'hello', secret: this.pairing.secret, schema: SCHEMA })
     }
@@ -206,7 +226,7 @@ export class Connection {
   }
 
   private onOk(): void {
-    if (this.space.schema() > SCHEMA) return this.end('outdated', `sync: the space uses schema ${this.space.schema()}; update Flow to keep syncing`)
+    this.clearHelloTimer()
     this.authed = true
     this.retryMs = FIRST_RETRY_MS
     this.logOffline = true
@@ -230,6 +250,7 @@ export class Connection {
   }
 
   private onClosed(code: number, reason = `closed with code ${code}`): void {
+    this.clearHelloTimer()
     this.authed = false
     this.space.detach()
     if (this.stopped || this.ended()) return
@@ -264,6 +285,7 @@ export class Connection {
     const ws = this.ws
     this.ws = null
     this.authed = false
+    this.clearHelloTimer()
     this.space.detach()
     if (ws) {
       try { ws.close(1000) } catch { /* already closed */ }
@@ -284,6 +306,11 @@ export class Connection {
     if (this.stopped || s === this.current) return
     this.current = s
     for (const cb of [...this.listeners]) cb(s)
+  }
+
+  private clearHelloTimer(): void {
+    if (this.helloTimer) clearTimeout(this.helloTimer)
+    this.helloTimer = null
   }
 
   private clearTimer(): void {

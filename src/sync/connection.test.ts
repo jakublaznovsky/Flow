@@ -281,6 +281,64 @@ describe('Connection', () => {
     c.stop()
   })
 
+  it('closes and retries (offline, back-off) when ok does not come within 15 s', async () => {
+    vi.useFakeTimers()
+    const server = await open()
+    const client = await open()
+    await client.flush()
+    const c = conn(BASE, pairing, client, factory)
+    c.start()
+    last().open() // hello sent, never answered
+    await vi.advanceTimersByTimeAsync(14_999)
+    expect(c.status()).toBe('syncing')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(c.status()).toBe('offline')
+    expect(FakeSocket.all[0].closedWith).not.toBeNull()
+    FakeSocket.all[0].onclose?.({ code: 1006 }) // its late close event changes nothing
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(FakeSocket.all).toHaveLength(2)
+    // the timer is cleared on ok: no close 15 s later
+    serve(last(), server)
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(c.status()).toBe('synced')
+    expect(last().closedWith).toBeNull()
+    c.stop()
+    await server.flush()
+    await client.flush()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('stop and a denial clear the hello timer', async () => {
+    vi.useFakeTimers()
+    const client = await open()
+    await client.flush()
+    const c = conn(BASE, pairing, client, factory)
+    c.start()
+    expect(vi.getTimerCount()).toBe(1)
+    c.stop()
+    expect(vi.getTimerCount()).toBe(0)
+    const d = conn(BASE, pairing, client, factory)
+    d.start()
+    last().open()
+    last().deliver({ t: 'denied', reason: 'secret' })
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('start with a space already at a newer schema → outdated without opening a socket', async () => {
+    const client = await open(storageWithSchema(2))
+    const issues: string[] = []
+    const c = conn(BASE, pairing, client, factory, { onIssue: (m) => issues.push(m) })
+    const seen = track(c)
+    c.start()
+    expect(c.status()).toBe('outdated')
+    expect(seen).toEqual(['outdated'])
+    expect(FakeSocket.all).toHaveLength(0)
+    expect(issues).toHaveLength(1)
+    window.dispatchEvent(new Event('online'))
+    expect(FakeSocket.all).toHaveLength(0)
+  })
+
   it('reconnects at once on the window online event', async () => {
     vi.useFakeTimers()
     const client = await open()
@@ -340,29 +398,35 @@ describe('Connection', () => {
     c.stop()
   })
 
-  it('a local index with a newer schema → outdated on ok, nothing synced', async () => {
-    const client = await open(storageWithSchema(2))
-    const c = conn(BASE, pairing, client, factory)
-    c.start()
-    last().open()
-    last().deliver({ t: 'ok' })
-    expect(c.status()).toBe('outdated')
-    expect(last().sent.map((f) => f.t)).toEqual(['hello'])
-    expect(last().closedWith).toBe(1000)
-    c.stop()
-  })
-
   it('an index with a newer schema arriving from the server → outdated, socket closed, no retry', async () => {
     vi.useFakeTimers()
-    const server = await open(storageWithSchema(2))
+    // A raw Automerge server (a Space at schema 2 would itself be frozen): ok, then the index.
+    const index = Automerge.change(Automerge.load<{ schema: number }>(indexGenesis(SPACE_ID)), (d) => { d.schema = 2 })
     const client = await open()
     const issues: string[] = []
     const c = conn(BASE, pairing, client, factory, { onIssue: (m) => issues.push(m) })
     c.start()
-    serve(last(), server)
+    const socket = last()
+    socket.server = (f) => {
+      if (f.t !== 'hello') return
+      queueMicrotask(() => {
+        socket.deliver({ t: 'ok' })
+        const [, msg] = Automerge.generateSyncMessage(index, Automerge.initSyncState())
+        socket.deliver({ t: 'sync', doc: 'index', msg: toBase64(msg!) })
+      })
+    }
+    socket.open()
     await vi.advanceTimersByTimeAsync(0)
+    // the first message carries only heads; answer the client's request with the changes
+    const req = socket.sent.filter((f): f is Extract<Frame, { t: 'sync' }> => f.t === 'sync' && f.doc === 'index').at(-1)!
+    let st = Automerge.initSyncState()
+    ;[st] = Automerge.generateSyncMessage(index, st)
+    ;[, st] = Automerge.receiveSyncMessage(index, st, fromBase64(req.msg)!)
+    const [, changes] = Automerge.generateSyncMessage(index, st)
+    socket.deliver({ t: 'sync', doc: 'index', msg: toBase64(changes!) })
+    expect(client.schema()).toBe(2)
     expect(c.status()).toBe('outdated')
-    expect(last().closedWith).toBe(1000)
+    expect(socket.closedWith).toBe(1000)
     expect(issues).toHaveLength(1)
     await vi.advanceTimersByTimeAsync(120_000)
     expect(FakeSocket.all).toHaveLength(1)
