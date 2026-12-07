@@ -171,6 +171,25 @@ export class Space {
     this.states = new Map()
   }
 
+  /**
+   * True while a session is attached and, for every document this space holds (index and files,
+   * except the keys in `except`), the heads the peer last reported equal this space's heads: the
+   * peer has exactly this version and this space has everything the peer told it about. False for a
+   * document the peer has not answered for yet, and after any local change until the peer reports
+   * having it. (A document the peer holds but has not mentioned yet cannot be seen here; the server
+   * announces those right after `ok`, before it answers anything this space sent.)
+   */
+  settled(except?: ReadonlySet<string>): boolean {
+    if (!this.peer) return false
+    const all: [string, Automerge.Doc<unknown>][] = [[INDEX, this.index], ...this.docs]
+    for (const [key, doc] of all) {
+      if (except?.has(key)) continue
+      const theirs = this.states.get(key)?.theirHeads
+      if (!theirs || !sameHeads(theirs, Automerge.getHeads(doc))) return false
+    }
+    return true
+  }
+
   /** A sync message from the peer about `docKey` (unknown keys and messages without a session are ignored). */
   receive(docKey: string, msg: Uint8Array): void {
     if (!this.peer) return

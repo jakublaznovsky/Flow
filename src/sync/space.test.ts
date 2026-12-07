@@ -512,4 +512,22 @@ describe('Space', () => {
     console.log(`800 day files: ${ms} ms, ${sent} messages`)
     expect(ms).toBeLessThan(10_000)
   }, 20_000)
+  it('settled: only while attached and the peer has reported exactly our heads for every document', async () => {
+    const { a, b } = await pair()
+    a.setText('inbox.md', null, INBOX)
+    expect(a.settled()).toBe(false) // no session
+    const held = filtered(a, b, () => false)
+    expect(a.settled()).toBe(false) // nothing heard back yet
+    held.release()
+    await settle()
+    expect(a.settled()).toBe(true)
+    expect(b.settled()).toBe(true)
+    a.setText('notes.md', null, 'A note.\n')
+    expect(a.settled()).toBe(false)
+    expect(a.settled(new Set(['f:notes.md', 'index']))).toBe(true) // left out on request
+    await settle()
+    expect(a.settled()).toBe(true)
+    held.stop()
+    expect(a.settled()).toBe(false)
+  })
 })
