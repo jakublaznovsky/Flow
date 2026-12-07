@@ -2,7 +2,7 @@ import * as Automerge from '@automerge/automerge'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseProject } from '../storage/files'
 import { connect } from './memoryTransport'
-import { Space } from './space'
+import { Space, type Peer } from './space'
 import { MemoryDocStorage } from './storage'
 import { indexGenesis } from './twin'
 
@@ -45,6 +45,34 @@ A note for ${date}.
 
 /** Every delivery is a microtask, so one macrotask later all exchanges have finished. */
 const settle = () => new Promise<void>((r) => setTimeout(r, 0))
+
+/** Sync two spaces once, then disconnect. */
+async function sync(x: Space, y: Space) {
+  const link = connect(x, y)
+  await settle()
+  link.disconnect()
+}
+
+/** A link that delivers only messages whose key passes `allow`; `release` sends the held ones. */
+function filtered(a: Space, b: Space, allow: (docKey: string) => boolean) {
+  const held: [Space, string, Uint8Array][] = []
+  let all = false
+  const link = (to: Space): Peer => ({
+    send(k, m) {
+      if (all || allow(k)) queueMicrotask(() => to.receive(k, m))
+      else held.push([to, k, m])
+    },
+  })
+  a.attach(link(b))
+  b.attach(link(a))
+  return {
+    release() {
+      all = true
+      for (const [to, k, m] of held.splice(0)) queueMicrotask(() => to.receive(k, m))
+    },
+    stop() { a.detach(); b.detach() },
+  }
+}
 
 async function pair(spaceId = 's1') {
   const sa = new MemoryDocStorage()
@@ -249,6 +277,134 @@ describe('Space', () => {
       expect(a.text('projects/x.md')).toBe(edited)
       link.disconnect()
     })
+    it('a delete made after seeing a revival is not swallowed by another device\'s concurrent revival', async () => {
+      const [a, b, c] = await Promise.all([1, 2, 3].map(() => Space.open('s1', new MemoryDocStorage())))
+      const p = 'projects/x.md'
+      a.setText(p, null, PROJECT)
+      await sync(a, b)
+      await sync(a, c)
+      a.remove(p)
+      await sync(a, c) // C has the delete
+      for (let i = 1; i <= 28; i++) c.setText(`days/2026-11-${String(i).padStart(2, '0')}.md`, null, day(`2026-11-${String(i).padStart(2, '0')}`, 'x/t1'))
+      b.setText(p, PROJECT, edited)
+      await sync(b, c) // C sees B's edit: live there
+      expect(c.paths()).toContain(p)
+      const f = filtered(a, b, (k) => k !== 'index') // A gets B's edit, not B's index
+      await settle()
+      f.stop()
+      expect(a.paths()).toEqual([p])
+      a.remove(p) // A deletes again, having seen the edit
+      await sync(a, c)
+      await sync(a, b)
+      await sync(b, c)
+      for (const s of [a, b, c]) expect(s.paths()).not.toContain(p)
+    })
+
+    it('the editing device never reports a removal while it lacks part of the delete\'s history', async () => {
+      const { a, b } = await pair()
+      const p = 'projects/x.md'
+      a.setText(p, null, PROJECT)
+      await sync(a, b)
+      a.setText(p, PROJECT, PROJECT.replace('title: X', 'title: Y')) // B lacks this
+      a.remove(p)
+      b.setText(p, PROJECT, edited) // B edits offline
+      const seen: [string[], boolean][] = []
+      b.onRemote((paths) => seen.push([paths, b.paths().includes(p)]))
+      const f = filtered(a, b, (k) => k === 'index') // the index arrives first
+      await settle()
+      expect(b.paths()).toEqual([p]) // undecided: still live, nothing reported
+      expect(seen).toEqual([])
+      f.release()
+      await settle()
+      f.stop()
+      await sync(a, b)
+      expect(seen.every(([, live]) => live)).toBe(true)
+      expect(a.paths()).toEqual([p])
+      expect(b.paths()).toEqual([p])
+      expect(a.text(p)).toBe(b.text(p))
+      expect(a.text(p)).toContain('Notes edited on B.')
+    })
+
+    it('KNOWN LIMIT: concurrent removals holding different content keep one set of heads; both sides agree', async () => {
+      const { a, b } = await pair()
+      const p = 'projects/x.md'
+      a.setText(p, null, PROJECT)
+      await sync(a, b)
+      b.setText(p, PROJECT, edited)
+      b.remove(p)
+      a.remove(p)
+      await sync(a, b)
+      expect(a.paths()).toEqual(b.paths()) // either deleted or revived (B's content), the same on both
+      if (a.paths().length) expect(a.text(p)).toBe(edited)
+    })
+  })
+
+  it('a live entry without content here is not listed, reported or rendered until its content arrives', async () => {
+    const { a, b } = await pair()
+    a.setText('projects/x.md', null, PROJECT)
+    const seen: [string[], (string | null)[]][] = []
+    b.onRemote((paths) => seen.push([paths, paths.map((q) => b.text(q))]))
+    const f = filtered(a, b, (k) => k === 'index')
+    await settle()
+    expect(b.paths()).toEqual([])
+    expect(b.text('projects/x.md')).toBeNull()
+    expect(seen).toEqual([])
+    f.release()
+    await settle()
+    f.stop()
+    expect(b.paths()).toEqual(['projects/x.md'])
+    expect(seen).toEqual([[['projects/x.md'], [PROJECT]]])
+  })
+
+  it('a failed save stays unsaved and is retried by the next flush; the timer reports it', async () => {
+    vi.useFakeTimers()
+    const storage = new MemoryDocStorage()
+    let fail = true
+    const save = storage.save.bind(storage)
+    storage.save = async (k, bytes) => { if (fail) throw new Error('disk full'); return save(k, bytes) }
+    const issues: string[] = []
+    const s = await Space.open('s1', storage, (m) => issues.push(m))
+    s.setText('inbox.md', null, INBOX)
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(issues.join()).toContain('disk full')
+    await expect(s.flush()).rejects.toThrow('disk full')
+    fail = false
+    await s.flush()
+    expect((await storage.keys()).sort()).toEqual(['f:inbox.md', 'index'])
+    expect((await Space.open('s1', storage)).text('inbox.md')).toBe(INBOX)
+  })
+
+  it('flushes run one after another (a later save of a key never lands before an earlier one)', async () => {
+    const storage = new MemoryDocStorage()
+    const order: string[] = []
+    const save = storage.save.bind(storage)
+    let n = 0
+    storage.save = async (k, bytes) => {
+      const id = ++n
+      if (id <= 2) await new Promise((r) => setTimeout(r, 20)) // the first flush is slow
+      order.push(`${id}`)
+      return save(k, bytes)
+    }
+    const s = await Space.open('s1', storage)
+    s.setText('notes.md', null, 'one\n')
+    const first = s.flush()
+    await new Promise((r) => setTimeout(r, 5)) // the first save is under way
+    s.setText('notes.md', 'one\n', 'two\n')
+    await Promise.all([first, s.flush()])
+    expect(order).toEqual(['1', '2', '3'])
+    expect((await Space.open('s1', storage)).text('notes.md')).toBe('two\n')
+  })
+
+  it('close detaches, stops the timer and saves everything', async () => {
+    const { a, b, sa } = await pair()
+    const link = connect(a, b)
+    a.setText('inbox.md', null, INBOX)
+    await a.close()
+    expect((await Space.open('s1', sa)).text('inbox.md')).toBe(INBOX)
+    b.setText('notes.md', null, 'later\n')
+    await settle()
+    expect(a.text('notes.md')).toBeNull() // nothing arrives after close
+    link.disconnect()
   })
 
   it('re-opening a space from the same storage restores texts and paths', async () => {
