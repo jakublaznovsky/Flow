@@ -101,6 +101,17 @@ export class Space {
     return this.live.has(path) && doc ? twinToText(doc) : null
   }
 
+  /**
+   * The rendered text of a path the index records as removed and that is not live here, or null
+   * (live, never known, or no document). The file store uses it on start to tell a file removed
+   * elsewhere and unchanged here (stale) from one edited here since (edit beats delete).
+   */
+  removedText(path: string): string | null {
+    if (this.live.has(path) || this.index.files?.[path]?.live !== false) return null
+    const doc = this.docs.get(docIdFor(path))
+    return doc ? twinToText(doc) : null
+  }
+
   /** The index schema; a value above what this Flow knows means the caller must stop syncing. */
   schema(): number {
     const s = this.index.schema

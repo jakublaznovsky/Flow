@@ -166,6 +166,20 @@ describe('Space', () => {
     link.disconnect()
   })
 
+  it('removedText: the last text of a removed path (null while live or never known)', async () => {
+    const { a, b } = await pair()
+    const link = connect(a, b)
+    expect(a.removedText('projects/x.md')).toBeNull()
+    a.setText('projects/x.md', null, PROJECT)
+    expect(a.removedText('projects/x.md')).toBeNull()
+    await settle()
+    a.remove('projects/x.md')
+    expect(a.removedText('projects/x.md')).toBe(PROJECT)
+    await settle()
+    expect(b.removedText('projects/x.md')).toBe(PROJECT)
+    link.disconnect()
+  })
+
   it('a local save of a removed path makes it live again', async () => {
     const { a, b } = await pair()
     const link = connect(a, b)
