@@ -7,6 +7,8 @@ import { applyText, docIdFor, genesis, indexGenesis, twinToText, type Twin } fro
 /** One remote side of a sync session (the server, or another space in tests). */
 export interface Peer {
   send(docKey: string, msg: Uint8Array): void
+  /** A local change was made; it is sent once saved (a connection re-checks its status here). */
+  changed?(): void
 }
 
 /**
@@ -50,6 +52,13 @@ export class Space {
   private states = new Map<string, Automerge.SyncState>()
   private readonly listeners = new Set<(paths: string[]) => void>()
   private readonly dirty = new Set<string>()
+  /**
+   * Documents with local changes (`setText` / `remove`) not yet sent. A local change goes to the
+   * peer only after it has been saved (the next `flush`, ~1 s batched or explicit): a device that
+   * crashes before saving never has a change the peer already holds and that it would make again.
+   * Nothing about these documents is sent meanwhile (not even a reply).
+   */
+  private readonly outgoing = new Set<string>()
   private timer: ReturnType<typeof setTimeout> | null = null
   private saving: Promise<void> = Promise.resolve()
   private readonly genesisCache = new Map<string, { bytes: Uint8Array; head: string }>()
@@ -120,8 +129,8 @@ export class Space {
 
   /**
    * A local save: diff `before → after` into the path's twin (created from genesis if new) and
-   * make the path live. Throws (changing nothing) for a path sync does not cover or a text
-   * `applyText` refuses.
+   * make the path live. Sent once saved (see `outgoing`). Throws (changing nothing) for a path sync
+   * does not cover or a text `applyText` refuses.
    */
   setText(path: string, before: string | null, after: string): void {
     if (!isSyncedPath(path)) throw new Error(`${path} is not a synced path`)
@@ -143,11 +152,12 @@ export class Space {
       })
       this.refresh(path)
     }
-    this.sendFor(key)
-    this.sendFor(INDEX)
+    if (this.dirty.has(key)) this.outgoing.add(key)
+    if (this.dirty.has(INDEX)) this.outgoing.add(INDEX)
+    this.peer?.changed?.()
   }
 
-  /** A local removal: the path is no longer live (its document is kept, see edit beats delete). */
+  /** A local removal: the path is no longer live (its document is kept, see edit beats delete). Sent once saved. */
   remove(path: string): void {
     if (!this.live.has(path)) return
     const doc = this.docs.get(docIdFor(path))!
@@ -160,7 +170,8 @@ export class Space {
       } else d.files[path] = { live: false, heads }
     })
     this.refresh(path)
-    this.sendFor(INDEX)
+    this.outgoing.add(INDEX)
+    this.peer?.changed?.()
   }
 
   /** `cb` gets the paths whose text or liveness changed through the peer (never for local calls). */
@@ -250,13 +261,14 @@ export class Space {
   }
 
   /**
-   * Write every unsaved document to storage now (after any save already running). A document
-   * whose save fails stays unsaved (the next flush retries it) and the returned promise rejects.
+   * Write every unsaved document to storage now (after any save already running), then send the
+   * local changes that are saved. A document whose save fails stays unsaved and unsent (the next
+   * flush retries it) and the returned promise rejects.
    */
   flush(): Promise<void> {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
-    const run = this.saving.then(() => this.saveDirty())
+    const run = this.saving.then(() => this.saveDirty()).finally(() => this.sendSaved())
     this.saving = run.catch(() => {})
     return run
   }
@@ -268,6 +280,15 @@ export class Space {
   }
 
   // --- internals ---------------------------------------------------------------------------------
+
+  /** Send the local changes that are saved now (files first, the index last); without a peer `attach` sends them later. */
+  private sendSaved(): void {
+    const keys = [...this.outgoing].filter((k) => !this.dirty.has(k)).sort((a, b) => Number(a === INDEX) - Number(b === INDEX))
+    for (const key of keys) {
+      this.outgoing.delete(key)
+      this.sendFor(key)
+    }
+  }
 
   private async saveDirty(): Promise<void> {
     const keys = [...this.dirty]
@@ -359,9 +380,9 @@ export class Space {
     }
   }
 
-  /** Send the next sync message about `docKey`, if the peer is missing anything. */
+  /** Send the next sync message about `docKey`, if the peer is missing anything (never while it has unsaved local changes). */
   private sendFor(docKey: string): void {
-    if (!this.peer || this.frozen()) return
+    if (!this.peer || this.frozen() || this.outgoing.has(docKey)) return
     const doc: Automerge.Doc<unknown> | undefined = docKey === INDEX ? this.index : this.docs.get(docKey)
     if (!doc) return
     const [state, msg] = Automerge.generateSyncMessage(doc, this.state(docKey))

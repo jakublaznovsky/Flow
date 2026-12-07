@@ -238,6 +238,7 @@ export class Connection {
         this.sendFrame(ws, { t: 'sync', doc, msg: toBase64(msg) })
         if (!this.busy) this.check()
       },
+      changed: () => { if (ws === this.ws && !this.busy) this.check() },
     }
     this.busy = true
     try {

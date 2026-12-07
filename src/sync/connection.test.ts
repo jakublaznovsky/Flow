@@ -153,6 +153,7 @@ describe('Connection', () => {
     const server = await open()
     const other = await open()
     other.setText('notes.md', null, 'From the server side.\n')
+    await other.flush() // local changes go out once saved
     // put `other`'s document on the server first
     const relay = await import('./memoryTransport')
     const link = relay.connect(other, server)
@@ -161,6 +162,7 @@ describe('Connection', () => {
 
     const client = await open()
     client.setText('inbox.md', null, INBOX('From the client'))
+    await client.flush()
     const c = conn(BASE, pairing, client, factory)
     const seen = track(c)
     c.start()
@@ -188,6 +190,10 @@ describe('Connection', () => {
     client.setText('notes.md', null, 'An edit.\n')
     expect(c.status()).toBe('syncing')
     await drain()
+    expect(c.status()).toBe('syncing') // not sent before it is saved
+    expect(server.text('notes.md')).toBeNull()
+    await client.flush()
+    await drain()
     expect(c.status()).toBe('synced')
     expect(seen).toEqual(['syncing', 'synced'])
     expect(server.text('notes.md')).toBe('An edit.\n')
@@ -198,6 +204,7 @@ describe('Connection', () => {
     const server = await open()
     const client = await open()
     client.setText('notes.md', null, 'x\n')
+    await client.flush()
     const c = conn(BASE, pairing, client, factory)
     c.start()
     const held: Frame[] = []
@@ -520,6 +527,7 @@ describe('Connection', () => {
     const server = await open()
     const client = await open()
     client.setText('notes.md', null, 'Big.\n')
+    await client.flush()
     const issues: string[] = []
     const c = conn(BASE, pairing, client, factory, { onIssue: (m) => issues.push(m) })
     c.start()

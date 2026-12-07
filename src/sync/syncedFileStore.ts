@@ -38,8 +38,14 @@ type Kind = 'disk' | 'remote' | 'apply' | 'write' | 'state'
  * - Local saves (`write`, `remove`) go to disk first, then into the space. When the merged twin
  *   then differs from the saved text (it holds remote changes the caller had not seen), the merged
  *   text is written and reported through `watch`. An external edit (the inner store's watch: another
- *   program, the quick-capture window) is forwarded to watchers and, if it parses, diffed in; an
- *   external delete of a file this store had reconciled removes it from the space.
+ *   program, the quick-capture window) is forwarded to watchers and, if it parses, diffed in.
+ * - A missing file never removes anything from the space (an unmounted drive, a moved or new empty
+ *   folder reads as empty: that must not delete the files on every device). Only `remove` (an
+ *   in-app delete) does. A file deleted outside Flow comes back from its twin on the next start or
+ *   remote change (v1 limit, no data loss).
+ * - Twin content is written to disk only after the space has saved it (`space.flush()` first), so
+ *   after a crash the disk never holds a change the stored twin lacks (which a restart would take
+ *   for a local edit and apply twice).
  * - A remote change is rendered, run through Flow's strict parser and only then written to disk and
  *   reported through `watch` (so `useFlow` reloads it). Own local writes are never reported.
  * - Nothing that fails to parse is ever uploaded, written, overwritten or removed by sync: it is
@@ -83,9 +89,11 @@ export class SyncedFileStore implements FileStore {
    *    written if it parses; a removed path's file is stale and removed (a project to `deleted/`).
    * 3. otherwise edited while closed (or new here): `setText(path, lastDisk ?? twin text, disk)`;
    *    a removed path is revived (edit beats delete); the merged text is written if it differs.
-   * A file missing on disk that had a record was deleted while closed: removed from the space; a
-   * live twin with neither file nor record is written. A file that fails to parse is logged once and
-   * left alone. With a newer schema nothing is changed at all.
+   *    Without a record (new here, or the record was lost) the diff runs from the twin text, so a
+   *    live twin whose record was lost is replaced by the disk text where they differ.
+   * A file missing on disk is written from its live twin, like 2 (never a delete, see the class
+   * comment). A file that fails to parse is logged once and left alone. A write that fails is logged
+   * and the next path goes on. With a newer schema nothing is changed at all.
    */
   static async open(inner: FileStore, space: Space, today: () => ISODate, state: DocStorage): Promise<SyncedFileStore> {
     const store = new SyncedFileStore(inner, space, today, state)
@@ -168,35 +176,40 @@ export class SyncedFileStore implements FileStore {
     for (const dir of DIRS) for (const name of await this.inner.list(dir)) onDisk.add(`${dir}/${name}`)
     const paths = new Set([...onDisk, ...this.space.paths(), ...this.lastDisk.keys()].filter(isSyncedPath))
     for (const path of [...paths].sort()) {
-      const disk = onDisk.has(path) ? await this.inner.read(path) : null
-      const twin = this.space.text(path)
-      const last = this.lastDisk.get(path)
-      if (disk === null) {
-        if (last !== undefined) {
-          if (twin !== null) this.space.remove(path) // deleted while the app was closed
-          this.setDisk(path, null)
-        } else if (twin !== null) await this.writeTwin(path, twin)
-        continue
+      try {
+        await this.reconcilePath(path, onDisk.has(path))
+      } catch (e) {
+        await this.logOnce(path, 'write', `sync could not update the file: ${reasonOf(e)}`)
       }
-      if (!(await this.parses(path, disk, 'disk'))) continue // never uploaded, never overwritten
-      if (twin !== null && disk === twin) {
-        this.setDisk(path, disk)
-        continue
-      }
-      const removed = this.space.removedText(path)
-      if (twin === null && removed !== null && disk === (last ?? removed)) {
-        await this.removeStale(path)
-        continue
-      }
-      if (last !== undefined && disk === last) {
-        if (twin !== null) await this.writeTwin(path, twin)
-        continue
-      }
-      // Edited while closed, or new here.
-      if (!(await this.applyLocal(path, last ?? removed ?? twin, disk))) continue // logged; kept
-      this.setDisk(path, disk)
-      await this.writeMerged(path, disk, false)
     }
+  }
+
+  private async reconcilePath(path: string, listed: boolean): Promise<void> {
+    const disk = listed ? await this.inner.read(path) : null
+    const twin = this.space.text(path)
+    const last = this.lastDisk.get(path)
+    if (disk === null) {
+      if (twin !== null) await this.writeTwin(path, twin) // never a delete (see the class comment)
+      return
+    }
+    if (!(await this.parses(path, disk, 'disk'))) return // never uploaded, never overwritten
+    if (twin !== null && disk === twin) {
+      this.setDisk(path, disk)
+      return
+    }
+    const removed = this.space.removedText(path)
+    if (twin === null && removed !== null && disk === (last ?? removed)) {
+      await this.removeStale(path)
+      return
+    }
+    if (last !== undefined && disk === last) {
+      if (twin !== null) await this.writeTwin(path, twin)
+      return
+    }
+    // Edited while closed, or new here (no record: the diff runs from the twin text).
+    if (!(await this.applyLocal(path, last ?? removed ?? twin, disk))) return // logged; kept
+    this.setDisk(path, disk)
+    await this.writeMerged(path, disk, false)
   }
 
   // --- local -------------------------------------------------------------------------------------
@@ -242,7 +255,14 @@ export class SyncedFileStore implements FileStore {
   private async writeMerged(path: string, current: string, report: boolean): Promise<void> {
     const merged = this.space.text(path)
     if (merged === null || merged === current || !(await this.parses(path, merged, 'remote')) || this.frozen()) return
-    await this.inner.write(path, merged)
+    try {
+      await this.space.flush()
+      if (this.space.text(path) !== merged) return // changed meanwhile: a remote change reports it
+      await this.inner.write(path, merged)
+    } catch (e) {
+      await this.logOnce(path, 'write', `sync could not update the file: ${reasonOf(e)}`)
+      return
+    }
     this.setDisk(path, merged)
     if (report) for (const cb of [...this.watchers]) cb([path])
   }
@@ -252,12 +272,8 @@ export class SyncedFileStore implements FileStore {
     for (const path of paths.filter(isSyncedPath)) {
       void this.serial(path, async () => {
         const text = await this.inner.read(path)
-        if (text === null) {
-          if (this.lastDisk.has(path) && !this.frozen()) {
-            this.setDisk(path, null)
-            this.space.remove(path) // deleted by another program
-          }
-        } else if (text !== this.lastDisk.get(path)) await this.pushLocal(path, text, undefined, false)
+        // A missing file changes nothing in the space (see the class comment).
+        if (text !== null && text !== this.lastDisk.get(path)) await this.pushLocal(path, text, undefined, false)
       })
     }
   }
@@ -299,6 +315,8 @@ export class SyncedFileStore implements FileStore {
     const current = await this.inner.read(path)
     if (this.frozen()) return // checked at write time: the newer index may arrive after the file
     if (text !== current) {
+      await this.space.flush() // the stored twin holds it before the disk does
+      if (this.frozen() || this.space.text(path) !== text) return // changed meanwhile: its own report follows
       await this.inner.write(path, text)
       this.wrote.add(path)
     }
@@ -321,6 +339,7 @@ export class SyncedFileStore implements FileStore {
   /** Write a twin text to disk (start-up): only if it parses. */
   private async writeTwin(path: string, text: string): Promise<void> {
     if (!(await this.parses(path, text, 'remote'))) return
+    await this.space.flush()
     await this.inner.write(path, text)
     this.setDisk(path, text)
   }

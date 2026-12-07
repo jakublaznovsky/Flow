@@ -44,7 +44,23 @@ A note for ${date}.
 `
 
 /** Every delivery is a microtask, so one macrotask later all exchanges have finished. */
-const settle = () => new Promise<void>((r) => setTimeout(r, 0))
+/** Spaces opened by this file's tests (`settle` saves their local changes, which sends them). */
+const opened: Space[] = []
+async function openSpace(...args: Parameters<typeof Space.open>) {
+  const s = await Space.open(...args)
+  opened.push(s)
+  return s
+}
+/**
+ * Local changes go out once saved (~1 s batched, or `flush`): save them now, then let every
+ * delivery (each a microtask) finish one macrotask later. Twice, for changes made while handling.
+ */
+const settle = async () => {
+  for (let i = 0; i < 2; i++) {
+    await Promise.all(opened.map((s) => s.flush().catch(() => {})))
+    await new Promise<void>((r) => setTimeout(r, 0))
+  }
+}
 
 /** Sync two spaces once, then disconnect. */
 async function sync(x: Space, y: Space) {
@@ -77,8 +93,8 @@ function filtered(a: Space, b: Space, allow: (docKey: string) => boolean) {
 async function pair(spaceId = 's1') {
   const sa = new MemoryDocStorage()
   const sb = new MemoryDocStorage()
-  const a = await Space.open(spaceId, sa)
-  const b = await Space.open(spaceId, sb)
+  const a = await openSpace(spaceId, sa)
+  const b = await openSpace(spaceId, sb)
   return { a, b, sa, sb }
 }
 
@@ -97,6 +113,123 @@ describe('Space', () => {
     expect(seen.flat()).toContain('inbox.md')
     expect(seen.every((p) => p.length > 0)).toBe(true)
     link.disconnect()
+  })
+
+  describe('local changes go out only once saved', () => {
+    const tick = () => new Promise<void>((r) => setTimeout(r, 0))
+
+    it('a local edit is not sent before it is saved; the save (flush or the ~1 s timer) sends it', async () => {
+      const a = await Space.open('s1', new MemoryDocStorage())
+      const b = await Space.open('s1', new MemoryDocStorage())
+      const link = connect(a, b)
+      await tick()
+      a.setText('inbox.md', null, INBOX)
+      await tick()
+      expect(b.text('inbox.md')).toBeNull()
+      await a.flush()
+      await tick()
+      expect(b.text('inbox.md')).toBe(INBOX)
+      a.remove('inbox.md')
+      await tick()
+      expect(b.paths()).toEqual(['inbox.md'])
+      await a.flush()
+      await tick()
+      expect(b.paths()).toEqual([])
+      link.disconnect()
+    })
+
+    it('the save timer sends local changes about a second later, batched', async () => {
+      vi.useFakeTimers()
+      const a = await Space.open('s1', new MemoryDocStorage())
+      const b = await Space.open('s1', new MemoryDocStorage())
+      const keys: string[] = []
+      const link = connect(a, b, (k) => keys.push(k))
+      await vi.advanceTimersByTimeAsync(1500)
+      keys.length = 0
+      a.setText('inbox.md', null, INBOX)
+      a.setText('notes.md', null, 'one\n')
+      a.setText('notes.md', 'one\n', 'one\ntwo\n')
+      await vi.advanceTimersByTimeAsync(500)
+      expect(keys).toEqual([])
+      await vi.advanceTimersByTimeAsync(600)
+      expect(b.text('notes.md')).toBe('one\ntwo\n')
+      expect(b.text('inbox.md')).toBe(INBOX)
+      link.disconnect()
+    })
+
+    it('nothing about an unsaved local change leaks in a reply to the peer', async () => {
+      const a = await Space.open('s1', new MemoryDocStorage())
+      const b = await Space.open('s1', new MemoryDocStorage())
+      const link = connect(a, b)
+      a.setText('notes.md', null, 'one\n')
+      await a.flush()
+      await tick()
+      a.setText('notes.md', 'one\n', 'one\nA\n')
+      b.setText('notes.md', 'one\n', 'one\nB\n')
+      await b.flush() // B's change reaches A; A answers about notes.md
+      await tick()
+      expect(b.text('notes.md')).toBe('one\nB\n')
+      await a.flush()
+      await tick()
+      expect(b.text('notes.md')).toBe(a.text('notes.md'))
+      expect(b.text('notes.md')).toContain('A\n')
+      link.disconnect()
+    })
+
+    it('a save that fails keeps the change unsent; the next good save sends it', async () => {
+      const storage = new MemoryDocStorage()
+      let fail = true
+      const flaky = { load: (k: string) => storage.load(k), keys: () => storage.keys(),
+        save: async (k: string, v: Uint8Array) => { if (fail) throw new Error('disk full'); return storage.save(k, v) } }
+      const a = await Space.open('s1', flaky)
+      const b = await Space.open('s1', new MemoryDocStorage())
+      const link = connect(a, b)
+      await tick()
+      a.setText('notes.md', null, 'one\n')
+      await expect(a.flush()).rejects.toThrow()
+      await tick()
+      expect(b.text('notes.md')).toBeNull()
+      fail = false
+      await a.flush()
+      await tick()
+      expect(b.text('notes.md')).toBe('one\n')
+      link.disconnect()
+    })
+
+    it('a crash after a local edit but before its save: the peer never has it, so nothing is applied twice', async () => {
+      const storage = new MemoryDocStorage()
+      const a = await Space.open('s1', storage)
+      const b = await Space.open('s1', new MemoryDocStorage())
+      let link = connect(a, b)
+      a.setText('notes.md', null, 'one\n')
+      await a.flush()
+      await tick()
+      a.setText('notes.md', 'one\n', 'one\ntwo\n')
+      await tick()
+      link.disconnect() // crash: the edit was never saved, so never sent
+      expect(b.text('notes.md')).toBe('one\n')
+      const a2 = await Space.open('s1', storage)
+      a2.setText('notes.md', 'one\n', 'one\ntwo\n') // made again from the file on disk
+      await a2.flush()
+      link = connect(a2, b)
+      await tick()
+      expect(b.text('notes.md')).toBe('one\ntwo\n')
+      expect(a2.text('notes.md')).toBe('one\ntwo\n')
+      link.disconnect()
+    })
+
+    it('a peer is told about a local change at once (changed), before it is sent', async () => {
+      const a = await Space.open('s1', new MemoryDocStorage())
+      let changed = 0
+      const sent: string[] = []
+      a.attach({ send: (k) => sent.push(k), changed: () => { changed++ } })
+      sent.length = 0
+      a.setText('notes.md', null, 'x\n')
+      a.remove('notes.md')
+      expect(changed).toBe(2)
+      expect(sent).toEqual([])
+      a.detach()
+    })
   })
 
   it('delivers asynchronously, never inside the call', async () => {
@@ -218,9 +351,9 @@ describe('Space', () => {
     })
 
     it('the editing side revives it when the delete reaches it through another device', async () => {
-      const a = await Space.open('s1', new MemoryDocStorage())
-      const b = await Space.open('s1', new MemoryDocStorage())
-      const c = await Space.open('s1', new MemoryDocStorage())
+      const a = await openSpace('s1', new MemoryDocStorage())
+      const b = await openSpace('s1', new MemoryDocStorage())
+      const c = await openSpace('s1', new MemoryDocStorage())
       let link = connect(a, b)
       a.setText('projects/x.md', null, PROJECT)
       await settle()
@@ -248,15 +381,15 @@ describe('Space', () => {
     })
 
     it('a stale device that only holds changes made before the delete does not bring the file back', async () => {
-      const a = await Space.open('s1', new MemoryDocStorage())
-      const b = await Space.open('s1', new MemoryDocStorage())
-      const c = await Space.open('s1', new MemoryDocStorage())
+      const a = await openSpace('s1', new MemoryDocStorage())
+      const b = await openSpace('s1', new MemoryDocStorage())
+      const c = await openSpace('s1', new MemoryDocStorage())
       const sync = async (x: Space, y: Space) => {
         const link = connect(x, y)
         await settle()
         link.disconnect()
       }
-      const d = await Space.open('s1', new MemoryDocStorage())
+      const d = await openSpace('s1', new MemoryDocStorage())
       a.setText('projects/x.md', null, PROJECT)
       await sync(a, b)
       await sync(a, d) // D has only the first version, then stays away
@@ -277,8 +410,8 @@ describe('Space', () => {
     })
 
     it('a pre-delete change the deleting side never saw still counts as concurrent (edit wins)', async () => {
-      const a = await Space.open('s1', new MemoryDocStorage())
-      const b = await Space.open('s1', new MemoryDocStorage())
+      const a = await openSpace('s1', new MemoryDocStorage())
+      const b = await openSpace('s1', new MemoryDocStorage())
       let link = connect(a, b)
       a.setText('projects/x.md', null, PROJECT)
       await settle()
@@ -292,7 +425,7 @@ describe('Space', () => {
       link.disconnect()
     })
     it('a delete made after seeing a revival is not swallowed by another device\'s concurrent revival', async () => {
-      const [a, b, c] = await Promise.all([1, 2, 3].map(() => Space.open('s1', new MemoryDocStorage())))
+      const [a, b, c] = await Promise.all([1, 2, 3].map(() => openSpace('s1', new MemoryDocStorage())))
       const p = 'projects/x.md'
       a.setText(p, null, PROJECT)
       await sync(a, b)
@@ -377,7 +510,7 @@ describe('Space', () => {
     const save = storage.save.bind(storage)
     storage.save = async (k, bytes) => { if (fail) throw new Error('disk full'); return save(k, bytes) }
     const issues: string[] = []
-    const s = await Space.open('s1', storage, (m) => issues.push(m))
+    const s = await openSpace('s1', storage, (m) => issues.push(m))
     s.setText('inbox.md', null, INBOX)
     await vi.advanceTimersByTimeAsync(1100)
     expect(issues.join()).toContain('disk full')
@@ -385,7 +518,7 @@ describe('Space', () => {
     fail = false
     await s.flush()
     expect((await storage.keys()).sort()).toEqual(['f:inbox.md', 'index'])
-    expect((await Space.open('s1', storage)).text('inbox.md')).toBe(INBOX)
+    expect((await openSpace('s1', storage)).text('inbox.md')).toBe(INBOX)
   })
 
   it('flushes run one after another (a later save of a key never lands before an earlier one)', async () => {
@@ -399,14 +532,14 @@ describe('Space', () => {
       order.push(`${id}`)
       return save(k, bytes)
     }
-    const s = await Space.open('s1', storage)
+    const s = await openSpace('s1', storage)
     s.setText('notes.md', null, 'one\n')
     const first = s.flush()
     await new Promise((r) => setTimeout(r, 5)) // the first save is under way
     s.setText('notes.md', 'one\n', 'two\n')
     await Promise.all([first, s.flush()])
     expect(order).toEqual(['1', '2', '3'])
-    expect((await Space.open('s1', storage)).text('notes.md')).toBe('two\n')
+    expect((await openSpace('s1', storage)).text('notes.md')).toBe('two\n')
   })
 
   it('close detaches, stops the timer and saves everything', async () => {
@@ -414,7 +547,7 @@ describe('Space', () => {
     const link = connect(a, b)
     a.setText('inbox.md', null, INBOX)
     await a.close()
-    expect((await Space.open('s1', sa)).text('inbox.md')).toBe(INBOX)
+    expect((await openSpace('s1', sa)).text('inbox.md')).toBe(INBOX)
     b.setText('notes.md', null, 'later\n')
     await settle()
     expect(a.text('notes.md')).toBeNull() // nothing arrives after close
@@ -423,12 +556,12 @@ describe('Space', () => {
 
   it('re-opening a space from the same storage restores texts and paths', async () => {
     const storage = new MemoryDocStorage()
-    const a = await Space.open('s1', storage)
+    const a = await openSpace('s1', storage)
     a.setText('inbox.md', null, INBOX)
     a.setText('notes.md', null, 'kept\n')
     a.remove('notes.md')
     await a.flush()
-    const again = await Space.open('s1', storage)
+    const again = await openSpace('s1', storage)
     expect(again.paths()).toEqual(['inbox.md'])
     expect(again.text('inbox.md')).toBe(INBOX)
     expect(again.text('notes.md')).toBeNull()
@@ -437,7 +570,7 @@ describe('Space', () => {
   it('persists changes about a second later without flush', async () => {
     vi.useFakeTimers()
     const storage = new MemoryDocStorage()
-    const a = await Space.open('s1', storage)
+    const a = await openSpace('s1', storage)
     await vi.advanceTimersByTimeAsync(1500)
     a.setText('inbox.md', null, INBOX)
     expect(await storage.load('f:inbox.md')).toBeNull()
@@ -452,7 +585,7 @@ describe('Space', () => {
     a.setText('inbox.md', null, INBOX)
     await settle()
     await b.flush()
-    const reopened = await Space.open('s1', sb)
+    const reopened = await openSpace('s1', sb)
     expect(reopened.text('inbox.md')).toBe(INBOX)
     link.disconnect()
   })
@@ -548,7 +681,7 @@ describe('Space', () => {
     // A remote holding notes.md, its index at schema `schema` (raw Automerge docs, like the server).
     async function remoteWith(schema: number) {
       const src = new MemoryDocStorage()
-      const a = await Space.open('s1', src)
+      const a = await openSpace('s1', src)
       a.setText('notes.md', null, 'A note.\n')
       await a.close()
       const docs = new Map<string, Automerge.Doc<unknown>>()
@@ -559,7 +692,7 @@ describe('Space', () => {
     async function run(schema: number) {
       const docs = await remoteWith(schema)
       const states = new Map<string, Automerge.SyncState>()
-      const b = await Space.open('s1', new MemoryDocStorage())
+      const b = await openSpace('s1', new MemoryDocStorage())
       const seen: string[][] = []
       b.onRemote((p) => seen.push(p))
       let sent = 0

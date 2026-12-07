@@ -1,5 +1,5 @@
 import * as Automerge from '@automerge/automerge'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryFileStore, type FileStore } from '../storage/fileStore'
 import { parseProject } from '../storage/files'
 import { connect } from './memoryTransport'
@@ -31,9 +31,25 @@ Notes.
 `
 const P = 'projects/x.md'
 
-/** Every delivery is a microtask; a few macrotasks later every exchange and file write is done. */
+/** Every space a test opened through `device` (`settle` saves their local changes, which sends them). */
+let spaces: Space[] = []
+beforeEach(() => { spaces = [] })
+const tick = () => new Promise<void>((r) => setTimeout(r, 0))
+/**
+ * Local changes go out once the space has saved them (~1 s batched, or `flush`): save every space
+ * now, then let deliveries (microtasks) and file writes finish. Repeated for follow-up changes.
+ */
 const settle = async () => {
-  for (let i = 0; i < 5; i++) await new Promise<void>((r) => setTimeout(r, 0))
+  for (let i = 0; i < 5; i++) {
+    await Promise.all(spaces.map((s) => s.flush().catch(() => {})))
+    await tick()
+  }
+}
+/** A copy of a storage as it is now (what a crash would leave). */
+const snapshot = (d: MemoryDocStorage) => {
+  const s = new MemoryDocStorage()
+  for (const [k, v] of d.docs) s.docs.set(k, v.slice())
+  return s
 }
 
 const logLines = (fs: MemoryFileStore) => (fs.files[LOG] ?? '').split('\n').filter(Boolean)
@@ -42,6 +58,7 @@ const logLines = (fs: MemoryFileStore) => (fs.files[LOG] ?? '').split('\n').filt
 async function device(files: Record<string, string> = {}, docs = new MemoryDocStorage(), inner?: FileStore) {
   const fs = new MemoryFileStore(files)
   const space = await Space.open(SPACE, docs)
+  spaces.push(space)
   const store = await SyncedFileStore.open(inner ?? fs, space, () => today, docs)
   const seen: string[][] = []
   await store.watch((paths) => seen.push(paths))
@@ -645,37 +662,102 @@ describe('SyncedFileStore', () => {
       link.disconnect()
     })
 
-    it('a file deleted while the app was closed is removed from the space; on the other side it goes to deleted/', async () => {
+    it('X1 an empty folder at start (unmounted drive, moved folder) deletes nothing: files are rewritten', async () => {
       const a = await device()
       const b = await device()
       let link = connect(a.space, b.space)
+      await a.store.write('inbox.md', inbox(['i1', 'x']))
       await a.store.write(P, PROJECT)
       await settle()
       link.disconnect()
       await shut(a)
-      delete a.fs.files[P]
-      const a2 = await device(a.fs.files, a.docs)
-      expect(a2.space.paths()).toEqual([])
+      const a2 = await device({}, a.docs) // the folder reads empty
+      expect(a2.space.paths()).toEqual(['inbox.md', P])
+      expect(a2.fs.files['inbox.md']).toBe(inbox(['i1', 'x']))
+      expect(a2.fs.files[P]).toBe(PROJECT)
       link = connect(a2.space, b.space)
       await settle()
-      expect(b.fs.files[P]).toBeUndefined()
-      expect(b.fs.files[`deleted/x-${today}.md`]).toBe(PROJECT)
+      expect(b.fs.files['inbox.md']).toBe(inbox(['i1', 'x']))
+      expect(b.fs.files[P]).toBe(PROJECT)
+      expect(b.space.paths()).toEqual(['inbox.md', P])
       link.disconnect()
     })
 
-    it('a file deleted by another program while Flow runs is removed from the space', async () => {
+    it('X2 every file missing in one watch batch (folder moved away while running) removes nothing anywhere', async () => {
       const a = await device()
       const b = await device()
       const link = connect(a.space, b.space)
+      const day = '---\ndate: 2026-12-07\nplanned: []\ndone: []\n---\n'
       await a.store.write('inbox.md', inbox(['i1', 'x']))
+      await a.store.write('days/2026-12-07.md', day)
       await settle()
-      delete a.fs.files['inbox.md']
+      for (const p of Object.keys(a.fs.files)) delete a.fs.files[p]
       const watchers = (a.fs as unknown as { watchers: Set<(p: string[]) => void> }).watchers
-      for (const w of [...watchers]) w(['inbox.md']) // the folder watcher reports the deletion
+      for (const w of [...watchers]) w(['inbox.md', 'days/2026-12-07.md'])
       await settle()
-      expect(a.space.paths()).toEqual([])
-      expect(b.fs.files['inbox.md']).toBeUndefined()
+      expect(a.seen.at(-1)).toEqual(['inbox.md', 'days/2026-12-07.md']) // still forwarded
+      expect(a.space.paths()).toEqual(['days/2026-12-07.md', 'inbox.md'])
+      expect(b.fs.files['inbox.md']).toBe(inbox(['i1', 'x']))
+      expect(b.fs.files['days/2026-12-07.md']).toBe(day)
+      await b.store.write('inbox.md', inbox(['i1', 'x'], ['i2', 'B'])) // the next remote change brings it back
+      await settle()
+      expect(a.fs.files['inbox.md']).toBe(inbox(['i1', 'x'], ['i2', 'B']))
       link.disconnect()
+    })
+
+    it('X3b a remote change is written to disk only after its twin is stored: a crash right after never duplicates', async () => {
+      const a = await device()
+      const b = await device()
+      let link = connect(a.space, b.space)
+      await a.store.write('notes.md', 'one\n')
+      await settle()
+      await a.store.idle()
+      let atWrite: MemoryDocStorage | null = null
+      const write = a.fs.write.bind(a.fs)
+      a.fs.write = async (p, t) => { if (p === 'notes.md') atWrite = snapshot(a.docs); return write(p, t) }
+      await b.store.write('notes.md', 'one\ntwo from B\n')
+      await settle()
+      expect(a.fs.files['notes.md']).toBe('one\ntwo from B\n')
+      link.disconnect()
+      // crash at the moment of the disk write: storage as it was then, the record not yet saved
+      const crashed = atWrite! as MemoryDocStorage
+      const a2 = await device(a.fs.files, crashed)
+      link = connect(a2.space, b.space)
+      await settle()
+      expect(a2.fs.files['notes.md']).toBe('one\ntwo from B\n')
+      expect(b.fs.files['notes.md']).toBe('one\ntwo from B\n')
+      link.disconnect()
+    })
+
+    it('X4 a crash after a local save, before the twin is stored: never sent, applied once after restart', async () => {
+      const a = await device()
+      const b = await device()
+      let link = connect(a.space, b.space)
+      await a.store.write('notes.md', 'one\n')
+      await settle()
+      await a.store.idle()
+      const before = snapshot(a.docs)
+      await a.store.write('notes.md', 'one\ntwo from A\n')
+      await tick()
+      await tick()
+      expect(b.fs.files['notes.md']).toBe('one\n') // not sent before it is stored
+      link.disconnect()
+      const a2 = await device(a.fs.files, before) // crash: storage as before the save
+      link = connect(a2.space, b.space)
+      await settle()
+      expect(a2.fs.files['notes.md']).toBe('one\ntwo from A\n')
+      expect(b.fs.files['notes.md']).toBe('one\ntwo from A\n')
+      link.disconnect()
+    })
+
+    it('a lost disk record with a live twin: the disk text wins where they differ (documented)', async () => {
+      const a = await device()
+      await a.store.write('notes.md', 'one\n')
+      await shut(a)
+      a.docs.docs.delete('disk:notes.md')
+      a.fs.files['notes.md'] = 'one\nedited\n'
+      const a2 = await device(a.fs.files, a.docs)
+      expect(a2.space.text('notes.md')).toBe('one\nedited\n')
     })
 
     it('close waits for queued work, then saves the disk record (nothing written after close)', async () => {
