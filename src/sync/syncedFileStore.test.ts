@@ -42,7 +42,7 @@ const logLines = (fs: MemoryFileStore) => (fs.files[LOG] ?? '').split('\n').filt
 async function device(files: Record<string, string> = {}, docs = new MemoryDocStorage(), inner?: FileStore) {
   const fs = new MemoryFileStore(files)
   const space = await Space.open(SPACE, docs)
-  const store = await SyncedFileStore.open(inner ?? fs, space, () => today)
+  const store = await SyncedFileStore.open(inner ?? fs, space, () => today, docs)
   const seen: string[][] = []
   await store.watch((paths) => seen.push(paths))
   return { fs, space, store, docs, seen }
@@ -50,7 +50,7 @@ async function device(files: Record<string, string> = {}, docs = new MemoryDocSt
 
 /** Close a device's store and space (as the app does on exit), keeping its folder and storage. */
 async function shut(d: { store: SyncedFileStore; space: Space }) {
-  d.store.close()
+  await d.store.close()
   await d.space.close()
 }
 
@@ -470,5 +470,225 @@ describe('SyncedFileStore', () => {
     expect(b.seen).toEqual([])
     expect(b.space.paths()).toEqual(['inbox.md'])
     link.disconnect()
+  })
+
+  describe('review regressions', () => {
+    /** A folder whose writes of `path` fail while `fail.on` is set. */
+    function lockable(path: string) {
+      const folder = new MemoryFileStore()
+      const fail = { on: false }
+      const inner: FileStore = {
+        list: (d) => folder.list(d), read: (p) => folder.read(p), append: (p, t) => folder.append(p, t),
+        remove: (p) => folder.remove(p), watch: (cb) => folder.watch(cb),
+        write: async (p, t) => { if (fail.on && p === path) throw new Error('locked'); return folder.write(p, t) },
+      }
+      return { folder, fail, inner }
+    }
+
+    it('R1 a remote change stored in the space but never written (crash) is written at start, not reverted', async () => {
+      const a = await device()
+      const b = await device()
+      let link = connect(a.space, b.space)
+      await a.store.write('inbox.md', inbox(['i1', 'x']))
+      await settle()
+      await a.store.close() // the app stops listening; its space still receives
+      await b.store.write('inbox.md', inbox(['i1', 'x'], ['i2', 'From B']))
+      await settle()
+      link.disconnect()
+      await a.space.close()
+      expect(a.fs.files['inbox.md']).toBe(inbox(['i1', 'x']))
+      const a2 = await device(a.fs.files, a.docs)
+      expect(a2.fs.files['inbox.md']).toBe(inbox(['i1', 'x'], ['i2', 'From B']))
+      link = connect(a2.space, b.space)
+      await settle()
+      expect(b.fs.files['inbox.md']).toBe(inbox(['i1', 'x'], ['i2', 'From B']))
+      link.disconnect()
+    })
+
+    it('R1b an unparseable merge, then a restart: the twin keeps the other side\'s edits (nothing reverted)', async () => {
+      const a = await device()
+      const b = await device()
+      let link = connect(a.space, b.space)
+      await a.store.write(P, PROJECT)
+      await settle()
+      const both = PROJECT.replace('Notes.', 'A notes.').replace('"09:00-10:00"', '"25:00-26:00"')
+      a.space.setText(P, PROJECT, both)
+      await settle()
+      expect(b.fs.files[P]).toBe(PROJECT)
+      link.disconnect()
+      await shut(b)
+      const b2 = await device(b.fs.files, b.docs)
+      expect(b2.space.text(P)).toBe(both)
+      expect(b2.fs.files[P]).toBe(PROJECT)
+      link = connect(a.space, b2.space)
+      await settle()
+      expect(a.space.text(P)).toBe(both)
+      link.disconnect()
+    })
+
+    it('R1c a remote write that failed (file locked) is written at the next start, not reverted', async () => {
+      const { folder, fail, inner } = lockable('inbox.md')
+      const docs = new MemoryDocStorage()
+      const a = await device()
+      const b = await device({}, docs, inner)
+      let link = connect(a.space, b.space)
+      await a.store.write('inbox.md', inbox(['i1', 'x']))
+      await settle()
+      fail.on = true
+      await a.store.write('inbox.md', inbox(['i1', 'x'], ['i2', 'From A']))
+      await settle()
+      expect(folder.files['inbox.md']).toBe(inbox(['i1', 'x']))
+      expect(logLines(folder)).toHaveLength(1)
+      link.disconnect()
+      await shut(b)
+      fail.on = false
+      const b2 = await device({}, docs, inner)
+      expect(folder.files['inbox.md']).toBe(inbox(['i1', 'x'], ['i2', 'From A']))
+      link = connect(a.space, b2.space)
+      await settle()
+      expect(a.fs.files['inbox.md']).toBe(inbox(['i1', 'x'], ['i2', 'From A']))
+      link.disconnect()
+    })
+
+    it('R1d a space on a newer schema is not changed at open (twins untouched, disk as is)', async () => {
+      const docs = new MemoryDocStorage()
+      const index = Automerge.change(Automerge.load<{ schema: number; files: Record<string, unknown> }>(indexGenesis(SPACE)), (d) => {
+        d.schema = 2
+        d.files['inbox.md'] = { live: true }
+      })
+      await docs.save('index', Automerge.save(index))
+      const newer = inbox(['i1', 'x'], ['i9', 'newer'])
+      await docs.save('f:inbox.md', Automerge.save(applyText(Automerge.load<Twin>(genesis(SPACE, 'f:inbox.md')), null, newer)))
+      const a = await device({ 'inbox.md': inbox(['i1', 'x']) }, docs)
+      expect(a.space.text('inbox.md')).toBe(newer)
+      expect(a.fs.files['inbox.md']).toBe(inbox(['i1', 'x']))
+      await a.store.write('inbox.md', inbox(['i1', 'y']))
+      expect(a.space.text('inbox.md')).toBe(newer)
+    })
+
+    it('R3 a whole-file save from a stale base keeps the remote change; the merge is written and reported', async () => {
+      const a = await device()
+      const b = await device()
+      const link = connect(a.space, b.space)
+      await a.store.write('inbox.md', inbox(['i1', 'x']))
+      await settle()
+      await a.store.write('inbox.md', inbox(['i1', 'x'], ['i2', 'From A']))
+      await settle()
+      expect(b.fs.files['inbox.md']).toContain('From A')
+      b.seen.length = 0
+      // B's app had not reloaded yet: its change starts from [i1].
+      await b.store.write('inbox.md', inbox(['i1', 'x'], ['i3', 'From B']), inbox(['i1', 'x']))
+      await settle()
+      for (const fs of [a.fs, b.fs]) {
+        expect(fs.files['inbox.md']).toContain('From A')
+        expect(fs.files['inbox.md']).toContain('From B')
+      }
+      expect(b.fs.files['inbox.md']).toBe(a.fs.files['inbox.md'])
+      expect(b.seen).toEqual([['inbox.md']])
+      link.disconnect()
+    })
+
+    it('R3 without a base the save diffs from the last reconciled text (whole-file replace, as before)', async () => {
+      const a = await device()
+      const b = await device()
+      const link = connect(a.space, b.space)
+      await a.store.write('inbox.md', inbox(['i1', 'x']))
+      await settle()
+      await a.store.write('inbox.md', inbox(['i1', 'x'], ['i2', 'From A']))
+      await settle()
+      b.seen.length = 0
+      await b.store.write('inbox.md', inbox(['i1', 'x'], ['i3', 'From B']))
+      await settle()
+      expect(a.fs.files['inbox.md']).toBe(inbox(['i1', 'x'], ['i3', 'From B']))
+      expect(b.seen).toEqual([])
+      link.disconnect()
+    })
+
+    it('R5 a remote removal is reported once and does not loop', async () => {
+      const a = await device()
+      const b = await device()
+      const link = connect(a.space, b.space)
+      await a.store.write('inbox.md', inbox(['i1', 'x']))
+      await settle()
+      b.seen.length = 0
+      await a.store.remove('inbox.md')
+      await settle()
+      expect(b.seen).toEqual([['inbox.md']])
+      expect(b.fs.files['inbox.md']).toBeUndefined()
+      link.disconnect()
+    })
+
+    it('§13.5 repair keeps the other side\'s valid body edit; one log line for several invalid versions', async () => {
+      const a = await device()
+      const b = await device()
+      const link = connect(a.space, b.space)
+      await a.store.write(P, PROJECT)
+      await settle()
+      a.space.setText(P, PROJECT, PROJECT.replace('Notes.', 'A body edit.').replace('"09:00-10:00"', '"25:00-26:00"'))
+      await settle()
+      const t2 = a.space.text(P)!
+      a.space.setText(P, t2, t2.replace('title: X', 'title: X2'))
+      await settle()
+      const t3 = a.space.text(P)!
+      a.space.setText(P, t3, t3.replace('title: X2', 'title: X3'))
+      await settle()
+      expect(logLines(b.fs)).toHaveLength(1)
+      await b.store.write(P, PROJECT.replace('title: Design the twin', 'title: Design it'))
+      await settle()
+      for (const fs of [a.fs, b.fs]) {
+        const text = fs.files[P] ?? ''
+        const t = parseProject('x', text, today).tasks[0]
+        expect(t.title).toBe('Design it')
+        expect(t.time).toBe('09:00-10:00')
+        expect(text).toContain('A body edit.')
+      }
+      link.disconnect()
+    })
+
+    it('a file deleted while the app was closed is removed from the space; on the other side it goes to deleted/', async () => {
+      const a = await device()
+      const b = await device()
+      let link = connect(a.space, b.space)
+      await a.store.write(P, PROJECT)
+      await settle()
+      link.disconnect()
+      await shut(a)
+      delete a.fs.files[P]
+      const a2 = await device(a.fs.files, a.docs)
+      expect(a2.space.paths()).toEqual([])
+      link = connect(a2.space, b.space)
+      await settle()
+      expect(b.fs.files[P]).toBeUndefined()
+      expect(b.fs.files[`deleted/x-${today}.md`]).toBe(PROJECT)
+      link.disconnect()
+    })
+
+    it('a file deleted by another program while Flow runs is removed from the space', async () => {
+      const a = await device()
+      const b = await device()
+      const link = connect(a.space, b.space)
+      await a.store.write('inbox.md', inbox(['i1', 'x']))
+      await settle()
+      delete a.fs.files['inbox.md']
+      const watchers = (a.fs as unknown as { watchers: Set<(p: string[]) => void> }).watchers
+      for (const w of [...watchers]) w(['inbox.md']) // the folder watcher reports the deletion
+      await settle()
+      expect(a.space.paths()).toEqual([])
+      expect(b.fs.files['inbox.md']).toBeUndefined()
+      link.disconnect()
+    })
+
+    it('close waits for queued work, then saves the disk record (nothing written after close)', async () => {
+      const { folder, inner } = lockable('none')
+      const docs = new MemoryDocStorage()
+      const a = await device({}, docs, inner)
+      const pending = a.store.write('inbox.md', inbox(['i1', 'x']))
+      await a.store.close()
+      await pending
+      expect(folder.files['inbox.md']).toBe(inbox(['i1', 'x']))
+      expect(new TextDecoder().decode((await docs.load('disk:inbox.md'))!)).toBe(JSON.stringify(inbox(['i1', 'x'])))
+      const reopened = await Space.open(SPACE, docs)
+      expect(reopened.text('inbox.md')).toBe(inbox(['i1', 'x']))
+    })
   })
 })

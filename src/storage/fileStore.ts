@@ -2,7 +2,9 @@
 export interface FileStore {
   list(dir: string): Promise<string[]> // file names in dir; [] if dir missing
   read(path: string): Promise<string | null> // null if missing
-  write(path: string, text: string): Promise<void> // atomic, creates parent dirs
+  // atomic, creates parent dirs. `base` (optional): the text the caller believed was on disk before
+  // its change; a store that merges (SyncedFileStore) diffs base → text. Other stores ignore it.
+  write(path: string, text: string, base?: string): Promise<void>
   append(path: string, text: string): Promise<void>
   remove(path: string): Promise<void> // a missing file is fine
   watch(onChange: (paths: string[]) => void): Promise<() => void> // only external changes
