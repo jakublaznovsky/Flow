@@ -235,7 +235,9 @@ Data is Markdown files with YAML frontmatter in a user-chosen folder. See
 - Browser seed data in `src/main.tsx` is generated relative to today's local date.
 - Sync (v0.5.0, spec `docs/superpowers/specs/2026-12-06-sync-design.md`, §13 overrides): synced paths
   are exactly `projects/*.md`, `inbox.md`, `days/*.md`, `calendar/*.md`, `reviews/*.md`, `notes.md`;
-  never `flow-issues.log`, `deleted/**`, `README.md`, `before-sync-*/**` (never loaded either). Each file
+  never `flow-issues.log`, `deleted/**`, `README.md`, `before-sync-*/**` (never loaded either). A project
+  file name has no `/`, `\`, `:`, control character or leading `.` (`PROJECT_RE`; remote docs with
+  other paths are ignored); `TauriFileStore` `join` refuses `..`/`.`/empty segments, `\`, `:`. Each file
   is an Automerge twin from a deterministic genesis, so one path made offline on two devices merges;
   id-less lists (`planned`, `done`, `focus`) merge as inserts. Never write text that fails the strict
   parser, never overwrite/delete a local file that fails to parse; a merged doc that no longer parses
@@ -253,11 +255,25 @@ Data is Markdown files with YAML frontmatter in a user-chosen folder. See
   removed; rejoining a held space just merges. Edit beats delete (the file comes back); a project
   deleted remotely is copied to `deleted/` on every desktop. Accepted v1 limits: a file deleted
   outside Flow comes back; a list delete/move racing an edit loses the edit; unknown keys reorder A–Z
-  once; §13.5 repair replaces the other side's frontmatter edits. Startup: the code loads lazily only
-  with a `syncCode`; after 20 s Flow uses the folder unsynced (one log line) and a late session is
-  stopped. Store switches happen in process (`StoreSwitch`): ops wait, `useFlow` reloads and replays
-  queued changes; unsaved paths dropped by the switch are logged (paths only); views retired by a
-  join-with-move never write ("not saved: the folder was moved aside to join"). Sync URL =
+  once; §13.5 repair replaces the other side's frontmatter edits; after a crash between a twin save and
+  the disk-record save, some list entries or note lines can appear twice (duplication, never loss).
+  `saveFlow` with `texts` passes base `''` for a path the data never read (created from nothing: the
+  diff only adds). An external edit's merged write-back is reported (useFlow reloads). Startup: the
+  code loads lazily only with a `syncCode`; after 20 s Flow uses the folder unsynced (one log line)
+  while `StoreSwitch.record` notes each saved path's first base (removed: null); a session that
+  starts later is adopted (hold, drain, `SyncedFileStore.adopt` diffs those saves from their bases,
+  then reconciles; new view → useFlow reloads; Settings shows its state). The folder's path is kept
+  in the space's DocStorage (`folder`; main.tsx passes it, browser dev not): a first start records
+  it; another path → the folder's synced files go to `before-sync-<date>[-n]/` (copy, verify,
+  remove; no dialog), the twins are written, one log line. "Not syncing" (denied) also offers Join
+  with a code; a code for the running or a held space rejoins (merge, nothing moved). New code
+  stops the connection before the request (no reconnect with the old secret; a failure reconnects).
+  Server `denied: schema` = the server is older (status `outdated`, log says so). Store switches
+  happen in process (`StoreSwitch`): ops wait, `useFlow` reloads and replays queued changes; unsaved
+  paths dropped by the switch are logged (paths only); views retired by a join-with-move never write
+  ("not saved: the folder was moved aside to join"). Sync URL =
   `VITE_SYNC_URL` at build time (release.yml ← repo variable `SYNC_URL`), dev → `http://localhost:8787`;
-  no URL in a production build = no Sync section. `deploy-sync.yml` (dispatch / `server/**` on main)
-  deploys with `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`, skipped with a notice without them.
+  no URL, or one that is not https, in a production build = no Sync section (`vite build` warns for
+  non-https). `deploy-sync.yml` (dispatch / `server/**`, `src/sync/protocol.ts`,
+  `docs/privacy-policy.md` on main) deploys with `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`,
+  skipped with a notice without them.

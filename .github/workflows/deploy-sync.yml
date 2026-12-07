@@ -1,5 +1,6 @@
 # Deploys the sync server (server/) to Cloudflare Workers.
-# Trigger: run manually from the Actions tab, or push to main with changes under server/.
+# Trigger: run manually from the Actions tab, or push to main with changes to what the server
+# bundles: server/, src/sync/protocol.ts (frames shared with the app) and docs/privacy-policy.md (/privacy).
 # Needs the repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID; without them the
 # deploy is skipped with a notice (nothing fails).
 name: Deploy sync server
@@ -8,7 +9,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['server/**']
+    paths: ['server/**', 'src/sync/protocol.ts', 'docs/privacy-policy.md']
 
 permissions:
   contents: read

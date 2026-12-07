@@ -112,11 +112,14 @@ account: a **pairing code** links your devices.
    device's Flow folder already has plans, Flow asks first and moves its files into
    `before-sync-<date>/` inside the folder (kept, never loaded or synced); the device then gets
    the synced plans.
-3. **New code** makes a fresh code; the old one stops working on every device, so join again with
-   the new code on your other devices. **Stop syncing on this device** keeps every file as it is.
+3. **New code** makes a fresh code; the old one stops working on every device. Your other
+   devices then say "Not syncing": press **Join with a code** there and enter the new code (their
+   files stay and merge; nothing is moved). **Stop syncing on this device** keeps every file as it
+   is.
 
 One quiet line shows the state: Synced, Syncing…, "Offline — changes will sync later", Not
-syncing, or "Not syncing — update Flow" (another device runs a newer Flow; update this one).
+syncing, or "Not syncing — update Flow" (another device runs a newer Flow; update this one; if
+`flow-issues.log` says the sync server is older than this Flow, the server needs updating).
 Problems never pop up; they go to `flow-issues.log`.
 
 **What syncs:** projects, the Parking lot, day files, Calendar items, weekly reviews and notes.
@@ -139,8 +142,13 @@ Good to know:
 - Removing an entry from a list (for example a planned task in a day file) while another device
   edits that entry loses that edit. Extra fields you added to a file's header by hand are kept,
   but may be put in A–Z order once.
-- If syncing takes longer than 20 seconds to start, Flow works on the folder without syncing until
-  the next start.
+- If syncing takes longer than 20 seconds to start, Flow works on the folder without syncing
+  meanwhile; once sync has started it takes over, and what you changed meanwhile is synced.
+- Flow remembers which folder it synced on each device. If you point Flow at another folder (for
+  example a copy), that folder's files are first moved into `before-sync-<date>/` and the synced
+  files are written there.
+- If Flow or the computer crashes at the wrong moment while syncing, an entry in a list (a planned
+  or done task) or a line of notes can show up twice. Nothing is lost; delete the extra one.
 
 ### Setting up the sync server (for the maintainer)
 
@@ -152,9 +160,11 @@ The released app shows the Sync section only when it was built with a sync serve
    `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
 3. Fill in the contact line at the end of `docs/privacy-policy.md` (it is served at `/privacy`).
 4. Run the **Deploy sync server** workflow (Actions tab; it also runs on every push to `main`
-   that changes `server/`). Without the two secrets it is skipped with a notice.
+   that changes `server/`, `src/sync/protocol.ts` or `docs/privacy-policy.md`). Without the two
+   secrets it is skipped with a notice.
 5. Add the repository variable `SYNC_URL` with the server's address from the deploy log (for
-   example `https://flow-sync.<your-subdomain>.workers.dev`), then make a release as below.
+   example `https://flow-sync.<your-subdomain>.workers.dev`; it must start with `https://`, or the
+   release has no sync), then make a release as below.
 
 To run the server on your own computer: `cd server && npm install && npx wrangler dev --local`
 (http://localhost:8787, which `npm run dev` uses).
@@ -183,7 +193,8 @@ To run the server on your own computer: `cd server && npm install && npx wrangle
 To update, install the newer `.exe` over the old one. Your tasks stay in your Flow folder.
 
 **Making a new release (for the maintainer):** bump `version` in `package.json`,
-`package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock`, commit, then push a tag such as `v0.2.0`
+`package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and
+`src-tauri/Cargo.lock`, commit, then push a tag such as `v0.2.0`
 (`git tag v0.2.0 && git push origin v0.2.0`). The GitHub Actions workflow
 `.github/workflows/release.yml` builds the installer and attaches it to the release (with the
 sync server address from the `SYNC_URL` variable, if set).

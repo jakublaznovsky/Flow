@@ -49,7 +49,8 @@ the Flow sync server.
 ## How to delete your data
 
 - On each device, choose Stop syncing in Flow's settings. Your files stay on your device.
-- To delete the data stored on the sync server, contact us with your space ID. We delete the
+- To delete the data stored on the sync server, contact us with your space ID: the middle part
+  of your pairing code (between the two dots). Never send the whole pairing code. We delete the
   server data on request.
 
 ## Children
