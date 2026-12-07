@@ -132,6 +132,8 @@ Optional free-text note.
 - planned: refs of tasks moved into Today on this date (appended; no duplicates).
 - done: a snapshot of each completed task (ref plus title and project title at that
   moment), so the day's record stays readable if the task is later renamed or deleted.
+  A Parking lot item done without a project has \`ref: inbox/<id>\` and no project (its item
+  \`created\` date is kept); its id is never reused.
 - focus: one entry per finished or stopped focus session (ref, title and project snapshot,
   minutes as a whole number). Sessions shorter than 1 minute are not logged. The key is
   omitted when there are none.

@@ -378,7 +378,7 @@ describe('handleDrop', () => {
 })
 
 describe('Parking lot item done with "No project"', () => {
-  it('the picker offers "No project" first, only for Done', async () => {
+  it('the picker offers "No project" after the projects, only for Done; Enter still picks the first project', async () => {
     for (const to of ['todo', 'today', 'tomorrow'] as const) {
       const h = await harness()
       const view = render(<>{h.hook.result.current.promotion.picker}</>)
@@ -392,8 +392,22 @@ describe('Parking lot item done with "No project"', () => {
     const view = render(<>{h.hook.result.current.promotion.picker}</>)
     act(() => handleDrop({ cardKey: 'inbox/i1', from: 'inbox', to: 'done', index: 0 }, h.ctx()))
     view.rerender(<>{h.hook.result.current.promotion.picker}</>)
-    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['No project', 'Flow app', 'Learn Spanish', '+ New project'])
-    expect(screen.getByRole('option', { name: 'No project' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Flow app', 'Learn Spanish', 'No project', '+ New project'])
+    expect(screen.getByRole('option', { name: 'Flow app' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('option', { name: 'No project' })).toHaveAttribute('aria-selected', 'false')
+    await userEvent.setup().keyboard('{Enter}')
+    await waitFor(() => expect(h.store.files['days/2026-11-03.md']).toContain('flow-app/t4'))
+  })
+
+  it('with no active project, "No project" comes first on a Done drop', async () => {
+    const files = seed()
+    files['projects/flow-app.md'] = files['projects/flow-app.md'].replace('status: active', 'status: paused')
+    files['projects/learn-spanish.md'] = files['projects/learn-spanish.md'].replace('status: active', 'status: paused')
+    const h = await harness(files)
+    const view = render(<>{h.hook.result.current.promotion.picker}</>)
+    act(() => handleDrop({ cardKey: 'inbox/i1', from: 'inbox', to: 'done', index: 0 }, h.ctx()))
+    view.rerender(<>{h.hook.result.current.promotion.picker}</>)
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['No project', '+ New project'])
   })
 
   it('drop on Done, choose "No project": the item is done today on the Done bar; unticking puts it back', async () => {

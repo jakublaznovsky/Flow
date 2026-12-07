@@ -55,6 +55,18 @@ export function nextInboxId(items: { id: string }[]): string {
   return nextNumericId('i', items)
 }
 
+/**
+ * Next Parking lot item id, past every id it has ever used: current items plus any `inbox/iN`
+ * ref in the days' done lists (items done without a project), so a done item's id is never reused.
+ */
+export function nextInboxIdFor(d: FlowData): string {
+  const used: { id: string }[] = [...d.inbox.items]
+  for (const day of Object.values(d.days)) {
+    for (const e of day.done) if (isLooseDone(e)) used.push({ id: e.ref.slice('inbox/'.length) })
+  }
+  return nextInboxId(used)
+}
+
 /** Next week-only calendar item id (`c1`, `c2`, …) past the given ones. */
 export function nextCalendarItemId(items: { id: string }[]): string {
   return nextNumericId('c', items)

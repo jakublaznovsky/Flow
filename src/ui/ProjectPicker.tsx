@@ -6,7 +6,7 @@ interface Props {
   /** Create a project with this (non-blank) name and use it for the pending promotion. */
   onCreate: (title: string) => void
   onCancel: () => void
-  /** Done drops only: a first "No project" row (the item is done today without a project). */
+  /** Done drops only: a "No project" row after the projects (the item is done today without a project). */
   onNoProject?: () => void
 }
 
@@ -14,7 +14,7 @@ const NEW_ID = 'pp-new-project'
 const NONE_ID = 'pp-no-project'
 
 /**
- * Listbox of active projects (after "No project" for a Done drop), ending with "+ New project":
+ * Listbox of active projects (then "No project" for a Done drop), ending with "+ New project":
  * choosing that swaps its row for a name input (Enter creates, Escape goes back to the list).
  * Escape anywhere else, or a pointer-down outside the picker, cancels (an outside click keeps it
  * open while the name input holds text).
@@ -26,8 +26,9 @@ export default function ProjectPicker({ projects, onChoose, onCreate, onCancel, 
   const ref = useRef<HTMLUListElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
-  const offset = onNoProject ? 1 : 0 // "No project" comes first
-  const count = offset + projects.length + 1 // then the projects, then "+ New project"
+  // The projects, then "No project" (Done drops only), then "+ New project".
+  const noneIndex = onNoProject ? projects.length : -1
+  const count = projects.length + (onNoProject ? 1 : 0) + 1
   const newIndex = count - 1
   useEffect(() => { ref.current?.focus() }, [])
 
@@ -60,8 +61,8 @@ export default function ProjectPicker({ projects, onChoose, onCreate, onCancel, 
   }, [])
 
   const pick = (i: number) => {
-    if (onNoProject && i === 0) { onNoProject(); return }
-    const p = projects[i - offset]
+    if (onNoProject && i === noneIndex) { onNoProject(); return }
+    const p = projects[i]
     if (p) onChoose(p.slug)
     else if (i === newIndex) { setIndex(newIndex); setNaming(true) }
   }
@@ -89,8 +90,8 @@ export default function ProjectPicker({ projects, onChoose, onCreate, onCancel, 
   }
 
   const idAt = (i: number) => {
-    if (onNoProject && i === 0) return NONE_ID
-    const p = projects[i - offset]
+    if (i === noneIndex) return NONE_ID
+    const p = projects[i]
     return p ? `pp-${p.slug}` : i === newIndex ? NEW_ID : undefined
   }
   const activeId = naming ? undefined : idAt(index)
@@ -110,17 +111,18 @@ export default function ProjectPicker({ projects, onChoose, onCreate, onCancel, 
         aria-activedescendant={activeId}
         onKeyDown={onKeyDown}
       >
-        {onNoProject && (
-          <li id={NONE_ID} {...row(0)} className={`project-picker-none${!naming && index === 0 ? ' active' : ''}`} onClick={onNoProject}>
-            No project
-          </li>
-        )}
-        {projects.map((p, j) => (
-          <li key={p.slug} id={`pp-${p.slug}`} {...row(j + offset)}
-            className={!naming && j + offset === index ? 'active' : undefined} onClick={() => onChoose(p.slug)}>
+        {projects.map((p, i) => (
+          <li key={p.slug} id={`pp-${p.slug}`} {...row(i)}
+            className={!naming && i === index ? 'active' : undefined} onClick={() => onChoose(p.slug)}>
             {p.title}
           </li>
         ))}
+        {onNoProject && (
+          <li id={NONE_ID} {...row(noneIndex)} className={`project-picker-none${!naming && index === noneIndex ? ' active' : ''}`}
+            onClick={onNoProject}>
+            No project
+          </li>
+        )}
         {!naming && (
           <li id={NEW_ID} {...row(newIndex)} className={`project-picker-add${index === newIndex ? ' active' : ''}`}
             onClick={() => pick(newIndex)}>
