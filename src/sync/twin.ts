@@ -56,6 +56,19 @@ export function genesis(spaceId: string, docKey: string): Uint8Array {
   return Automerge.save(doc)
 }
 
+/**
+ * The first change of a space's index document (`{ schema: 1, files: {} }`), deterministic like
+ * `genesis`: every device's index shares the `files` map, so entries added on two devices offline
+ * both survive (a `files` map created on each side would hide one side's paths).
+ */
+export function indexGenesis(spaceId: string): Uint8Array {
+  const init = Automerge.init<{ schema: number; files: Record<string, unknown> }>({ actor: actorFor(spaceId + '\0index') })
+  return Automerge.save(Automerge.change(init, { time: 0 }, (d) => {
+    d.schema = 1
+    d.files = {}
+  }))
+}
+
 // --- Rendering ---------------------------------------------------------------------------------
 
 /**
