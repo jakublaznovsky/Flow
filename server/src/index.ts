@@ -30,7 +30,7 @@ function newSpaceId(): string {
 }
 
 /** Largest accepted JSON body (a hash and a secret fit many times over). */
-export const MAX_BODY_BYTES = 1024
+const MAX_BODY_BYTES = 1024
 const TOO_LARGE = Symbol('too large')
 
 /** The request body as text, or TOO_LARGE past `MAX_BODY_BYTES` (declared or actually read). */
