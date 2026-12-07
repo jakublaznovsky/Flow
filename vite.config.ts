@@ -7,6 +7,10 @@ const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react()],
+  // App build/dev: Automerge's `/slim` entry (no WASM ESM import, which Vite cannot bundle); the
+  // lazy sync chunk initialises it from the separate .wasm asset (src/sync/load.ts). Vitest keeps
+  // the default (Node) entry.
+  resolve: process.env.VITEST ? {} : { alias: [{ find: /^@automerge\/automerge$/, replacement: '@automerge/automerge/slim' }] },
   // The app version, shown in Settings (Vitest applies `define` too).
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   server: { port: 1420, strictPort: true },

@@ -1,8 +1,12 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { AI_MODELS, type AiModel } from '../ai/claude'
 import type { ColumnId } from '../model/board'
 import type { ShortcutStatus } from '../shortcut'
 import { COLUMNS } from './BoardView'
+import type { SyncSettingsProps } from './SyncSettings'
+
+// Settings → Sync is its own small chunk (only builds with a sync server show it).
+const SyncSettings = lazy(() => import('./SyncSettings'))
 
 interface Props {
   hasKey: boolean
@@ -17,16 +21,18 @@ interface Props {
   /** Whether the Calendar shows ISO week numbers (local setting `showWeekNumber`). */
   showWeekNumber?: boolean
   onShowWeekNumber?: (on: boolean) => void
+  /** Settings → Sync (only when the host offers sync). */
+  sync?: SyncSettingsProps
 }
 
 /**
  * Settings view: the owner's Claude API key and model (the key is never shown again once saved),
  * which board columns are shown, whether the Calendar shows week numbers, whether the
- * quick-capture shortcut is available, and the app version.
+ * quick-capture shortcut is available, sync with other devices (when offered), and the app version.
  */
 export default function SettingsPanel({
   hasKey, model, onSaveKey, onRemoveKey, onModel, hiddenColumns = [], onColumnVisible, shortcut,
-  showWeekNumber = false, onShowWeekNumber,
+  showWeekNumber = false, onShowWeekNumber, sync,
 }: Props) {
   const [draft, setDraft] = useState('')
   // Only the four columns count for "one stays visible"; the Done bar can always be turned off.
@@ -97,6 +103,12 @@ export default function SettingsPanel({
               ? `Quick capture: ${shortcut.label}`
               : "Quick capture shortcut isn't available — another app may be using it."}
           </p>
+        )}
+        {sync && (
+          <>
+            <h3 className="settings-section">Sync</h3>
+            <Suspense fallback={null}><SyncSettings {...sync} /></Suspense>
+          </>
         )}
         <p className="settings-version">{`Flow ${__APP_VERSION__}`}</p>
       </div>

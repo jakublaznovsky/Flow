@@ -1,0 +1,325 @@
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it } from 'vitest'
+import App from '../App'
+import { configureIdSuffix, nextTaskId } from '../model/ids'
+import { MemoryFileStore } from '../storage/fileStore'
+import type { SyncStatus } from '../sync/connection'
+import type { SyncDeps, SyncSession } from '../sync/start'
+import { MemoryDocStorage } from '../sync/storage'
+import { MemorySettings } from './settings'
+import type { SyncModule, SyncSetup } from './useSync'
+
+const NOW = new Date(2026, 11, 7, 10, 0)
+const TODAY = '2026-12-07'
+const SPACE = 'A'.repeat(21) + 'a'
+const OTHER = 'B'.repeat(21) + 'b'
+const SECRET = 's'.repeat(22)
+const SECRET2 = 't'.repeat(22)
+const code = (space: string, secret = SECRET) => `flow1.${space}.${secret}`
+const LOG = 'flow-issues.log'
+
+const PROJECT = `---
+title: Garden
+status: active
+created: 2026-11-01
+tasks:
+  - id: t1
+    title: Water the roses
+    status: todo
+    created: 2026-11-01
+---
+`
+const seed = (): Record<string, string> => ({
+  'inbox.md': '---\nitems:\n  - id: i1\n    text: Buy seeds\n    created: 2026-12-01\n---\n',
+  'projects/garden.md': PROJECT,
+})
+
+/** A socket that never opens (no server in tests): the connection stays at "Syncing…". */
+class QuietSocket {
+  readyState = 0
+  onopen: unknown = null
+  onmessage: unknown = null
+  onclose: unknown = null
+  onerror: unknown = null
+  send() {}
+  close() {}
+}
+
+function setup(opts: { files?: Record<string, string>; settings?: MemorySettings; load?: () => Promise<SyncModule>; deps?: Partial<SyncDeps> } = {}) {
+  const store = new MemoryFileStore(opts.files ?? seed())
+  const settings = opts.settings ?? new MemorySettings()
+  const docs = new Map<string, MemoryDocStorage>()
+  const storageFor = (id: string) => {
+    if (!docs.has(id)) docs.set(id, new MemoryDocStorage())
+    return docs.get(id)!
+  }
+  let loads = 0
+  const sync: SyncSetup = {
+    load: () => { loads++; return opts.load ? opts.load() : import('../sync/start') },
+    storageFor,
+    baseUrl: 'http://sync.test',
+    deps: {
+      createSpace: async () => ({ spaceId: SPACE, secret: SECRET }),
+      rotate: async (_url, p) => ({ spaceId: p.spaceId, secret: SECRET2 }),
+      socket: () => new QuietSocket() as unknown as WebSocket,
+      ...opts.deps,
+    },
+  }
+  render(<App store={store} settings={settings} now={() => NOW} sync={sync} />)
+  return { store, settings, docs, user: userEvent.setup(), loads: () => loads }
+}
+
+async function openSettings(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole('button', { name: 'Settings' }))
+  const region = await screen.findByRole('region', { name: 'Settings' })
+  // Settings → Sync is a lazy chunk.
+  await waitFor(() => expect(region.querySelector('.settings-sync')).not.toBeNull())
+  return within(region)
+}
+
+const logLines = (store: MemoryFileStore) => (store.files[LOG] ?? '').split('\n').filter(Boolean)
+const noScaryWords = () => expect(document.body.textContent ?? '').not.toMatch(/error|warning/i)
+
+afterEach(async () => {
+  cleanup()
+  // Let a session stopped by unmounting finish, and leave ids plain for other tests.
+  await new Promise((r) => setTimeout(r, 0))
+  configureIdSuffix(null)
+})
+
+describe('Settings → Sync (off)', () => {
+  it('shows the off state; sync code is not loaded until asked', async () => {
+    const { user, loads } = setup()
+    const s = await openSettings(user)
+    expect(s.getByRole('heading', { name: 'Sync' })).toBeInTheDocument()
+    expect(s.getByText('Sync this Flow folder with your other devices')).toBeInTheDocument()
+    expect(s.getByRole('button', { name: 'Start syncing' })).toBeInTheDocument()
+    expect(s.getByRole('button', { name: 'Join with a code' })).toBeInTheDocument()
+    expect(s.queryByLabelText('Pairing code')).toBeNull()
+    expect(loads()).toBe(0)
+    noScaryWords()
+  })
+
+  it('Start syncing stores syncCode in settings (never in the folder), shows the status line, and new ids get a suffix', async () => {
+    const { user, store, settings } = setup()
+    const s = await openSettings(user)
+    await user.click(s.getByRole('button', { name: 'Start syncing' }))
+    await waitFor(() => expect(s.getByText('Syncing…')).toBeInTheDocument())
+    expect(await settings.get('syncCode')).toBe(code(SPACE))
+    for (const text of Object.values(store.files)) {
+      expect(text).not.toContain(SECRET)
+      expect(text).not.toContain(SPACE)
+    }
+    expect(nextTaskId([{ id: 't1' }])).toMatch(/^t2-[0-9a-z]{4}$/)
+    expect(s.getByRole('button', { name: 'Show code' })).toBeInTheDocument()
+    expect(s.getByRole('button', { name: 'New code' })).toBeInTheDocument()
+    expect(s.getByRole('button', { name: 'Stop syncing on this device' })).toBeInTheDocument()
+    // The board still shows the folder's data through the synced store.
+    await user.click(screen.getByRole('button', { name: 'Board' }))
+    expect(await screen.findByText('Water the roses')).toBeInTheDocument()
+    noScaryWords()
+  })
+
+  it('a failed start (server unreachable) changes nothing on screen; the reason goes to flow-issues.log', async () => {
+    const { user, store, settings } = setup({ deps: { createSpace: async () => { throw new Error('fetch failed') } } })
+    const s = await openSettings(user)
+    await user.click(s.getByRole('button', { name: 'Start syncing' }))
+    await waitFor(() => expect(logLines(store).some((l) => l.includes('  sync  ') && l.includes('fetch failed'))).toBe(true))
+    expect(await settings.get('syncCode')).toBeUndefined()
+    expect(s.getByText('Sync this Flow folder with your other devices')).toBeInTheDocument()
+    await waitFor(() => expect(s.getByRole('button', { name: 'Start syncing' })).toBeEnabled())
+    noScaryWords()
+  })
+
+  it('Join with a code: an invalid code shows nothing new, keeps the field and value, and logs the reason', async () => {
+    const { user, store, settings } = setup()
+    const s = await openSettings(user)
+    await user.click(s.getByRole('button', { name: 'Join with a code' }))
+    const field = s.getByLabelText('Pairing code')
+    await user.type(field, 'not a code')
+    await user.click(s.getByRole('button', { name: 'Join' }))
+    await waitFor(() => expect(logLines(store).some((l) => l.includes('  sync  ') && l.includes('not a pairing code'))).toBe(true))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(s.getByLabelText('Pairing code')).toHaveValue('not a code')
+    expect(await settings.get('syncCode')).toBeUndefined()
+    expect(store.files['projects/garden.md']).toBe(PROJECT)
+    noScaryWords()
+  })
+
+  it('joining a new space over a folder with data asks first (focus on Cancel); Escape moves nothing', async () => {
+    const { user, store, settings } = setup()
+    const s = await openSettings(user)
+    const before = { ...store.files }
+    await user.click(s.getByRole('button', { name: 'Join with a code' }))
+    await user.type(s.getByLabelText('Pairing code'), code(OTHER))
+    await user.click(s.getByRole('button', { name: 'Join' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Join this sync space?' })
+    expect(dialog).toHaveTextContent(`This folder's current files will be moved to before-sync-${TODAY} inside your Flow folder, then the synced files will be downloaded.`)
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(store.files).toEqual(before)
+    expect(await settings.get('syncCode')).toBeUndefined()
+  })
+
+  it('a backdrop click cancels too', async () => {
+    const { user, store, settings } = setup()
+    const s = await openSettings(user)
+    const before = { ...store.files }
+    await user.click(s.getByRole('button', { name: 'Join with a code' }))
+    await user.type(s.getByLabelText('Pairing code'), code(OTHER))
+    await user.click(s.getByRole('button', { name: 'Join' }))
+    await screen.findByRole('alertdialog')
+    await user.click(screen.getByTestId('modal-backdrop'))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(store.files).toEqual(before)
+    expect(await settings.get('syncCode')).toBeUndefined()
+  })
+
+  it('Join moves the synced files into before-sync-<today>/; they are not loaded as projects', async () => {
+    const files = { ...seed(), 'README.md': '# Flow\n', 'deleted/old-2026-11-01.md': PROJECT }
+    const { user, store, settings } = setup({ files })
+    const s = await openSettings(user)
+    await user.click(s.getByRole('button', { name: 'Join with a code' }))
+    await user.type(s.getByLabelText('Pairing code'), code(OTHER))
+    await user.click(s.getByRole('button', { name: 'Join' }))
+    const dialog = await screen.findByRole('alertdialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Join' }))
+    await waitFor(() => expect(s.getByText('Syncing…')).toBeInTheDocument())
+    expect(await settings.get('syncCode')).toBe(code(OTHER))
+    expect(store.files[`before-sync-${TODAY}/projects/garden.md`]).toBe(PROJECT)
+    expect(store.files[`before-sync-${TODAY}/inbox.md`]).toBe(seed()['inbox.md'])
+    expect(store.files['projects/garden.md']).toBeUndefined()
+    // Not synced files stay where they are.
+    expect(store.files['README.md']).toBe('# Flow\n')
+    expect(store.files['deleted/old-2026-11-01.md']).toBe(PROJECT)
+    await user.click(screen.getByRole('button', { name: 'Board' }))
+    await screen.findByRole('region', { name: 'To do' })
+    expect(screen.queryByText('Water the roses')).toBeNull()
+    expect(screen.queryByText('Garden')).toBeNull()
+    noScaryWords()
+  })
+
+  it('joining over a folder with no data (an empty parking lot) asks nothing and moves nothing', async () => {
+    const { user, store, settings } = setup({ files: { 'inbox.md': '---\nitems: []\n---\n' } })
+    const s = await openSettings(user)
+    await user.click(s.getByRole('button', { name: 'Join with a code' }))
+    await user.type(s.getByLabelText('Pairing code'), code(OTHER))
+    await user.click(s.getByRole('button', { name: 'Join' }))
+    await waitFor(() => expect(s.getByText('Syncing…')).toBeInTheDocument())
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(await settings.get('syncCode')).toBe(code(OTHER))
+    expect(Object.keys(store.files).some((p) => p.startsWith('before-sync-'))).toBe(false)
+  })
+
+  it('a second before-sync folder on the same day gets -2', async () => {
+    const files = { ...seed(), [`before-sync-${TODAY}/projects/old.md`]: PROJECT }
+    const { user, store } = setup({ files })
+    const s = await openSettings(user)
+    await user.click(s.getByRole('button', { name: 'Join with a code' }))
+    await user.type(s.getByLabelText('Pairing code'), code(OTHER))
+    await user.click(s.getByRole('button', { name: 'Join' }))
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Join' }))
+    await waitFor(() => expect(store.files[`before-sync-${TODAY}-2/projects/garden.md`]).toBe(PROJECT))
+    expect(store.files[`before-sync-${TODAY}/projects/old.md`]).toBe(PROJECT)
+  })
+})
+
+describe('Settings → Sync (on)', () => {
+  it('rejoining a space this device already holds asks nothing and moves nothing (§13.4)', async () => {
+    const { user, store, settings, docs } = setup()
+    const s = await openSettings(user)
+    await user.click(s.getByRole('button', { name: 'Start syncing' }))
+    await waitFor(() => expect(s.getByText('Syncing…')).toBeInTheDocument())
+    await user.click(s.getByRole('button', { name: 'Stop syncing on this device' }))
+    await waitFor(() => expect(s.getByText('Sync this Flow folder with your other devices')).toBeInTheDocument())
+    expect((await docs.get(SPACE)!.keys()).length).toBeGreaterThan(0)
+    await user.click(s.getByRole('button', { name: 'Join with a code' }))
+    await user.type(s.getByLabelText('Pairing code'), code(SPACE, SECRET2))
+    await user.click(s.getByRole('button', { name: 'Join' }))
+    await waitFor(() => expect(s.getByText('Syncing…')).toBeInTheDocument())
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(await settings.get('syncCode')).toBe(code(SPACE, SECRET2))
+    expect(Object.keys(store.files).some((p) => p.startsWith('before-sync-'))).toBe(false)
+    expect(store.files['projects/garden.md']).toBe(PROJECT)
+  })
+
+  it('Stop syncing on this device removes syncCode, keeps every file, and new ids are plain again', async () => {
+    const { user, store, settings } = setup()
+    const s = await openSettings(user)
+    await user.click(s.getByRole('button', { name: 'Start syncing' }))
+    await waitFor(() => expect(s.getByText('Syncing…')).toBeInTheDocument())
+    const files = Object.fromEntries(Object.entries(store.files).filter(([p]) => p !== LOG))
+    await user.click(s.getByRole('button', { name: 'Stop syncing on this device' }))
+    await waitFor(() => expect(s.getByText('Sync this Flow folder with your other devices')).toBeInTheDocument())
+    expect(await settings.get('syncCode')).toBeFalsy()
+    for (const [p, text] of Object.entries(files)) expect(store.files[p]).toBe(text)
+    expect(store.files['projects/garden.md']).toBe(PROJECT)
+    expect(nextTaskId([{ id: 't1' }])).toBe('t2')
+    noScaryWords()
+  })
+
+  it('Show code reveals the code with Copy and a QR code; New code stores and shows the new code', async () => {
+    const { user, settings } = setup()
+    const s = await openSettings(user)
+    await user.click(s.getByRole('button', { name: 'Start syncing' }))
+    await waitFor(() => expect(s.getByText('Syncing…')).toBeInTheDocument())
+    expect(s.queryByText(code(SPACE))).toBeNull()
+    await user.click(s.getByRole('button', { name: 'Show code' }))
+    expect(s.getByText(code(SPACE))).toBeInTheDocument()
+    expect(s.getByRole('button', { name: 'Copy' })).toBeInTheDocument()
+    expect(await s.findByRole('img', { name: 'Pairing code as a QR code' })).toBeInTheDocument()
+    await user.click(s.getByRole('button', { name: 'New code' }))
+    await waitFor(() => expect(s.getByText(code(SPACE, SECRET2))).toBeInTheDocument())
+    expect(await settings.get('syncCode')).toBe(code(SPACE, SECRET2))
+  })
+
+  it('starts on launch when a code is stored', async () => {
+    const settings = new MemorySettings()
+    await settings.set('syncCode', code(SPACE))
+    const { user, loads } = setup({ settings })
+    const s = await openSettings(user)
+    expect(await s.findByText('Syncing…')).toBeInTheDocument()
+    expect(loads()).toBe(1)
+  })
+
+  it('status line texts for each SyncStatus (denied → Not syncing, outdated → Not syncing — update Flow)', async () => {
+    const settings = new MemorySettings()
+    await settings.set('syncCode', code(SPACE))
+    let emit: (s: SyncStatus) => void = () => {}
+    const real = await import('../sync/start')
+    const fake: SyncModule = {
+      ...real,
+      startSync: async (inner) => {
+        let current: SyncStatus = 'syncing'
+        const listeners = new Set<(s: SyncStatus) => void>()
+        emit = (s) => { current = s; for (const cb of listeners) cb(s) }
+        const session: SyncSession = {
+          store: inner,
+          code: code(SPACE),
+          status: () => current,
+          onStatus: (cb) => { listeners.add(cb); return () => { listeners.delete(cb) } },
+          stop: async () => {},
+          rotate: async () => code(SPACE, SECRET2),
+        }
+        return session
+      },
+    }
+    const { user } = setup({ settings, load: async () => fake })
+    const s = await openSettings(user)
+    const line = await s.findByText('Syncing…')
+    const texts: [SyncStatus, string][] = [
+      ['synced', 'Synced'],
+      ['offline', 'Offline — changes will sync later'],
+      ['denied', 'Not syncing'],
+      ['outdated', 'Not syncing — update Flow'],
+      ['syncing', 'Syncing…'],
+    ]
+    for (const [status, text] of texts) {
+      act(() => emit(status))
+      expect(line).toHaveTextContent(new RegExp(`^${text}$`))
+      noScaryWords()
+    }
+  })
+})

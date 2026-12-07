@@ -1000,4 +1000,15 @@ html[data-cal-gesture='move'], html[data-cal-gesture='move'] * { cursor: grabbin
 .settings-check:has(input:disabled) { cursor: default; color: var(--text-muted); }
 .settings-shortcut { margin-top: var(--space-2); }
 .settings-week-number { margin-bottom: var(--space-4); }
+/* Settings → Sync */
+.settings-sync { display: flex; flex-direction: column; gap: var(--space-2); }
+.settings-sync-actions { flex-wrap: wrap; }
+.settings-sync-join { margin: var(--space-2) 0 0; }
+.settings-sync-code { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-2); }
+.settings-sync-code .settings-row { align-items: center; }
+.settings-sync-text {
+  flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 12px; padding: 6px var(--space-2);
+  background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); user-select: all;
+}
+.sync-qr { width: 168px; height: 168px; border-radius: var(--radius-sm); }
 .settings-version { margin: var(--space-6) 0 0; font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }

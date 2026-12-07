@@ -242,7 +242,11 @@ function apply(d: FlowData, p: Parsed): void {
   else d.days[p.date] = p.value
 }
 
-export async function loadFlow(store: FileStore, today: ISODate): Promise<FlowData> {
+/**
+ * `texts` (optional): filled with the exact text of every file that parsed, by path: the `base` a
+ * later save of that path passes to `FileStore.write` (see `saveFlow`).
+ */
+export async function loadFlow(store: FileStore, today: ISODate, texts?: Map<string, string>): Promise<FlowData> {
   const d = emptyFlow()
   const paths = [INBOX_PATH, NOTES_PATH]
   for (const n of await store.list('projects')) if (n.endsWith('.md')) paths.push(`projects/${n}`)
@@ -254,7 +258,10 @@ export async function loadFlow(store: FileStore, today: ISODate): Promise<FlowDa
       const text = await store.read(path)
       if (text === null) continue
       const parsed = parsePath(path, text, today)
-      if (parsed) apply(d, parsed)
+      if (parsed) {
+        apply(d, parsed)
+        texts?.set(path, text)
+      }
     } catch (e) {
       d.skipped.push(path)
       await logIssue(store, path, `could not be read: ${reasonOf(e)}`)
@@ -263,7 +270,8 @@ export async function loadFlow(store: FileStore, today: ISODate): Promise<FlowDa
   return dedupeCalendarIds(d)
 }
 
-export async function reloadPaths(store: FileStore, d: FlowData, paths: string[], today: ISODate): Promise<FlowData> {
+/** `texts` (optional): receives the text of each reloaded path that parsed (see `loadFlow`). */
+export async function reloadPaths(store: FileStore, d: FlowData, paths: string[], today: ISODate, texts?: Map<string, string>): Promise<FlowData> {
   const next: FlowData = { ...d, projects: { ...d.projects }, days: { ...d.days }, reviews: { ...d.reviews }, calendar: { ...d.calendar }, skipped: [...d.skipped] }
   for (const path of paths) {
     const c = classify(path)
@@ -288,7 +296,10 @@ export async function reloadPaths(store: FileStore, d: FlowData, paths: string[]
     }
     try {
       const parsed = parsePath(path, text, today)
-      if (parsed) apply(next, parsed)
+      if (parsed) {
+        apply(next, parsed)
+        texts?.set(path, text)
+      }
       next.skipped = next.skipped.filter((s) => s !== path)
     } catch (e) {
       if (!next.skipped.includes(path)) next.skipped.push(path)
@@ -311,8 +322,14 @@ function serializePath(d: FlowData, path: string): string | null {
   return d.days[c.date] ? serializeDay(d.days[c.date]) : null
 }
 
-/** Writes the changed paths; returns the ones whose write failed (after one retry) so the caller can retry later. */
-export async function saveFlow(store: FileStore, d: FlowData, changed: string[]): Promise<string[]> {
+/**
+ * Writes the changed paths; returns the ones whose write failed (after one retry) so the caller can retry later.
+ * `texts` (optional, from `loadFlow` / `reloadPaths`): the text each path had when the data was read
+ * from the folder. It is passed as `base` to `store.write`, so a store that merges (sync) diffs
+ * base → new text and a save from a stale copy keeps another device's change; it is updated to the
+ * text written.
+ */
+export async function saveFlow(store: FileStore, d: FlowData, changed: string[], texts?: Map<string, string>): Promise<string[]> {
   const failed: string[] = []
   for (const path of [...new Set(changed)]) {
     try {
@@ -322,11 +339,13 @@ export async function saveFlow(store: FileStore, d: FlowData, changed: string[])
       }
       const text = serializePath(d, path)
       if (text === null) continue
+      const base = texts?.get(path)
       try {
-        await store.write(path, text)
+        await store.write(path, text, base)
       } catch {
-        await store.write(path, text)
+        await store.write(path, text, base)
       }
+      texts?.set(path, text)
     } catch (e) {
       failed.push(path)
       await logIssue(store, path, `not saved: ${reasonOf(e)}`)

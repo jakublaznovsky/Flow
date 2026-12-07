@@ -9,7 +9,9 @@ import { logIssue } from './storage/flowRepo'
 import type { BoardApi } from './ui/Board'
 import { MemoryFileStore, type FileStore } from './storage/fileStore'
 import { MemorySettings } from './ui/settings'
+import { MemoryDocStorage, type DocStorage } from './sync/storage'
 import { registerShortcut, type ShortcutStatus } from './shortcut'
+import { closeSync, type SyncSetup } from './ui/useSync'
 
 // Browser dev: in-memory store seeded with example data, relative to today's local date.
 const q = (v: string) => JSON.stringify(v)
@@ -96,10 +98,22 @@ function seedFiles(today: string): Record<string, string> {
 
 const store = new MemoryFileStore(seedFiles(localDate()))
 
+// The sync server, baked in at build time (CI sets VITE_SYNC_URL); dev talks to `wrangler dev`.
+const SYNC_URL = import.meta.env.VITE_SYNC_URL || (import.meta.env.DEV ? 'http://localhost:8787' : '')
+/** Sync for the app, or undefined when this build has no server. The sync code (and Automerge) loads only when used. */
+const syncSetup = (storageFor: (spaceId: string) => DocStorage): SyncSetup | undefined =>
+  SYNC_URL ? { load: () => import('./sync/load').then((m) => m.loadSync()), storageFor, baseUrl: SYNC_URL } : undefined
+
 const rootEl = document.getElementById('root')!
 
 async function renderBrowser() {
   const settings = new MemorySettings()
+  // Browser dev: documents in memory too (nothing persists, like the folder and the settings).
+  const docs = new Map<string, DocStorage>()
+  const sync = syncSetup((spaceId) => {
+    if (!docs.has(spaceId)) docs.set(spaceId, new MemoryDocStorage())
+    return docs.get(spaceId)!
+  })
   // Dev-only `?fakeAi=1`: a canned Claude client (no key, no network) for checking the AI panel by eye.
   let ai: ComponentProps<typeof App>['ai']
   if (import.meta.env.DEV && new URLSearchParams(location.search).has('fakeAi')) {
@@ -109,7 +123,7 @@ async function renderBrowser() {
   }
   createRoot(rootEl).render(
     <StrictMode>
-      <App store={store} settings={settings} ai={ai} />
+      <App store={store} settings={settings} ai={ai} sync={sync} />
     </StrictMode>,
   )
 }
@@ -178,11 +192,25 @@ async function renderTauri() {
   // Closing the main window must also close the hidden capture window, or the process lingers.
   // Registered before the folder setup screen so quitting from setup also exits.
   void getCurrentWindow().onCloseRequested(async () => {
+    // Sync: finish queued work and save (and send) local changes first, best effort (≤ 2 s).
+    await closeSync()
     await (await Window.getByLabel('capture'))?.destroy()
   })
 
   // Mic next to the search box: Windows voice typing only (Rust `start_dictation` presses Win+H).
   const dictate = /Windows/.test(navigator.userAgent) ? () => invoke<void>('start_dictation') : undefined
+
+  // Sync documents live in the app data dir ($APPDATA/sync/<spaceId>/), never in the Flow folder.
+  // The capture window never syncs: its text reaches this window as an event (onReady above).
+  const sync = syncSetup((spaceId) => {
+    let storage: Promise<DocStorage> | null = null
+    const get = () => (storage ??= import('./sync/tauriDocStorage').then((m) => new m.TauriDocStorage(spaceId)))
+    return {
+      load: async (key) => (await get()).load(key),
+      save: async (key, bytes) => (await get()).save(key, bytes),
+      keys: async () => (await get()).keys(),
+    }
+  })
 
   const folder = await settings.get<string>('folder')
   const showApp = (dir: string) => {
@@ -190,7 +218,7 @@ async function renderTauri() {
     const root = createRoot(rootEl)
     const renderApp = (shortcut?: ShortcutStatus) => root.render(
       <StrictMode>
-        <App store={store} settings={settings} onReady={onReady} shortcut={shortcut} dictate={dictate} />
+        <App store={store} settings={settings} onReady={onReady} shortcut={shortcut} dictate={dictate} sync={sync} />
       </StrictMode>,
     )
     renderApp()

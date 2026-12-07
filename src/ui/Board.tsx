@@ -16,6 +16,7 @@ import { logIssue } from '../storage/flowRepo'
 import { buildPlanPrompt, buildReviewPrompt } from '../ai/prompts'
 import AiPanel, { AiActions, type AiKind } from './AiPanel'
 import SettingsPanel from './SettingsPanel'
+import type { SyncSettingsProps } from './SyncSettings'
 import { typingTarget } from './typing'
 import type { FileStore } from '../storage/fileStore'
 import type { ShortcutStatus } from '../shortcut'
@@ -58,6 +59,8 @@ interface Props {
   shortcut?: ShortcutStatus
   /** Starts Windows voice typing (Tauri on Windows only); shows the mic next to the search box. */
   dictate?: () => Promise<void>
+  /** Settings → Sync (only when the host offers sync). */
+  sync?: SyncSettingsProps
 }
 
 /** Columns an inbox item can be promoted into (Tomorrow = To do planned for tomorrow; Done = done today). */
@@ -245,7 +248,7 @@ function useHiddenColumns(settings: Settings) {
   return { hidden, setVisible }
 }
 
-export default function Board({ store, settings, now, onReady, ai, shortcut, dictate }: Props) {
+export default function Board({ store, settings, now, onReady, ai, shortcut, dictate, sync }: Props) {
   const flow = useFlow(store, settings, now)
   const { data, today, filter, setFilter, remember, apply } = flow
   const todayRef = useRef(today)
@@ -426,7 +429,7 @@ export default function Board({ store, settings, now, onReady, ai, shortcut, dic
           ) : view === 'settings' ? (
             <SettingsPanel hasKey={!!aiSettings.apiKey} model={aiSettings.model}
               onSaveKey={aiSettings.saveKey} onRemoveKey={aiSettings.removeKey} onModel={aiSettings.setModel}
-              hiddenColumns={columns.hidden} onColumnVisible={columns.setVisible} shortcut={shortcut}
+              hiddenColumns={columns.hidden} onColumnVisible={columns.setVisible} shortcut={shortcut} sync={sync}
               showWeekNumber={showWeekNumber} onShowWeekNumber={(on) => { if (on !== showWeekNumber) toggleWeekNumber() }} />
           ) : (
             <ProgressView data={data} today={today} apply={apply} aiSlot={aiActions(true)} />

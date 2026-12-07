@@ -25,11 +25,11 @@
     },
     {
       "identifier": "fs:allow-mkdir",
-      "allow": [{ "path": "$HOME/**" }]
+      "allow": [{ "path": "$HOME/**" }, { "path": "$APPDATA/sync/**" }]
     },
     {
       "identifier": "fs:allow-rename",
-      "allow": [{ "path": "$HOME/**" }]
+      "allow": [{ "path": "$HOME/**" }, { "path": "$APPDATA/sync/**" }]
     },
     {
       "identifier": "fs:allow-remove",
@@ -37,7 +37,7 @@
     },
     {
       "identifier": "fs:allow-exists",
-      "allow": [{ "path": "$HOME/**" }, { "path": "$HOME" }]
+      "allow": [{ "path": "$HOME/**" }, { "path": "$HOME" }, { "path": "$APPDATA/sync/**" }]
     },
     {
       "identifier": "fs:allow-watch",
@@ -49,7 +49,15 @@
     },
     {
       "identifier": "fs:allow-read-dir",
-      "allow": [{ "path": "$HOME/**" }, { "path": "$HOME" }]
+      "allow": [{ "path": "$HOME/**" }, { "path": "$HOME" }, { "path": "$APPDATA/sync/**" }]
+    },
+    {
+      "identifier": "fs:allow-read-file",
+      "allow": [{ "path": "$APPDATA/sync/**" }]
+    },
+    {
+      "identifier": "fs:allow-write-file",
+      "allow": [{ "path": "$APPDATA/sync/**" }]
     }
   ]
 }
