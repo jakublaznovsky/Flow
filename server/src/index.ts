@@ -29,9 +29,43 @@ function newSpaceId(): string {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
-async function body(request: Request): Promise<Record<string, unknown> | null> {
+/** Largest accepted JSON body (a hash and a secret fit many times over). */
+export const MAX_BODY_BYTES = 1024
+const TOO_LARGE = Symbol('too large')
+
+/** The request body as text, or TOO_LARGE past `MAX_BODY_BYTES` (declared or actually read). */
+async function readLimited(request: Request): Promise<string | typeof TOO_LARGE> {
+  const declared = Number(request.headers.get('content-length') ?? '0')
+  if (declared > MAX_BODY_BYTES) return TOO_LARGE
+  if (!request.body) return ''
+  const reader = request.body.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.byteLength
+    if (size > MAX_BODY_BYTES) {
+      await reader.cancel().catch(() => {})
+      return TOO_LARGE
+    }
+    chunks.push(value)
+  }
+  const all = new Uint8Array(size)
+  let at = 0
+  for (const c of chunks) {
+    all.set(c, at)
+    at += c.byteLength
+  }
+  return new TextDecoder().decode(all)
+}
+
+/** The JSON object in the body, null when malformed, TOO_LARGE when over the cap. */
+async function body(request: Request): Promise<Record<string, unknown> | null | typeof TOO_LARGE> {
+  const text = await readLimited(request)
+  if (text === TOO_LARGE) return TOO_LARGE
   try {
-    const v: unknown = await request.json()
+    const v: unknown = JSON.parse(text)
     return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null
   } catch {
     return null
@@ -59,6 +93,7 @@ export default {
     if (parts[0] === 'spaces' && parts.length === 1 && request.method === 'POST') {
       if (!(await allowed(env, request, 'create'))) return json({ error: 'rate-limited' }, 429)
       const b = await body(request)
+      if (b === TOO_LARGE) return json({ error: 'too-large' }, 413)
       if (!b || typeof b.secretHash !== 'string' || !HASH.test(b.secretHash)) return json({ error: 'bad-request' }, 400)
       for (let attempt = 0; attempt < 3; attempt++) {
         const spaceId = newSpaceId()
@@ -70,6 +105,7 @@ export default {
     if (parts[0] === 'spaces' && parts.length === 3 && parts[2] === 'rotate' && request.method === 'POST') {
       if (!(await allowed(env, request, 'rotate'))) return json({ error: 'rate-limited' }, 429)
       const b = await body(request)
+      if (b === TOO_LARGE) return json({ error: 'too-large' }, 413)
       if (!b || typeof b.secret !== 'string' || b.secret.length === 0 || typeof b.newSecretHash !== 'string' || !HASH.test(b.newSecretHash)) {
         return json({ error: 'bad-request' }, 400)
       }

@@ -1,5 +1,5 @@
 import * as Automerge from '@automerge/automerge'
-import { evictDurableObject } from 'cloudflare:test'
+import { evictDurableObject, runInDurableObject } from 'cloudflare:test'
 import { env, exports } from 'cloudflare:workers'
 import { describe, expect, it } from 'vitest'
 import { decode, encode, fromBase64, secretHash, toBase64, type Frame } from '../../src/sync/protocol'
@@ -145,6 +145,21 @@ describe('POST /spaces', () => {
     expect((await post('/spaces', body, freshIp())).status).toBe(201)
   })
 
+  it('rejects bodies over 1 KB with 413 (declared or streamed)', async () => {
+    const big = JSON.stringify({ secretHash: await secretHash('x'), pad: 'p'.repeat(2000) })
+    expect((await post('/spaces', big)).status).toBe(413)
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        for (let i = 0; i < 4; i++) c.enqueue(new TextEncoder().encode('x'.repeat(400)))
+        c.close()
+      },
+    })
+    const res = await exports.default.fetch(`${BASE}/spaces`, { method: 'POST', headers: { 'CF-Connecting-IP': freshIp() }, body: stream })
+    expect(res.status).toBe(413)
+    const rot = await post('/spaces/AAAAAAAAAAAAAAAAAAAAAA/rotate', big)
+    expect(rot.status).toBe(413)
+  })
+
   it('answers CORS preflight', async () => {
     const res = await exports.default.fetch(`${BASE}/spaces`, { method: 'OPTIONS', headers: { Origin: 'tauri://localhost' } })
     expect(res.status).toBe(204)
@@ -178,6 +193,14 @@ describe('hello', () => {
     const c = await Client.open('AAAAAAAAAAAAAAAAAAAAAA')
     expect(await c.hello('any')).toEqual({ t: 'denied', reason: 'unknown-space' })
     await until(() => c.closed, 'close')
+  })
+
+  it('closes a socket whose hello carries an over-long secret', async () => {
+    const id = await createSpace('right')
+    const c = await Client.open(id)
+    c.sendRaw(JSON.stringify({ t: 'hello', secret: 'x'.repeat(257), schema: 1 }))
+    await until(() => c.closed, 'close')
+    expect(c.frames).toEqual([])
   })
 
   it('closes a socket whose first frame is not a hello', async () => {
@@ -268,6 +291,35 @@ describe('sync', () => {
     await until(() => c.docs.has('f:inbox.md'), 'c catches up')
     expect(c.docs.has('f:notes.md')).toBe(false)
     c.close()
+  })
+
+  it('skips a stored doc that does not load and keeps serving the others', async () => {
+    const id = await createSpace('k')
+    const a = await Client.joined(id, 'k')
+    a.change('f:inbox.md', (d) => { (d.items as unknown[]).push('good') })
+    a.change('f:notes.md', (d) => { (d.items as unknown[]).push('soon corrupt') })
+    const b = await Client.joined(id, 'k')
+    await until(() => b.docs.has('f:inbox.md') && b.docs.has('f:notes.md'), 'b gets both')
+    a.close()
+    b.close()
+    const stub = stubOf(id)
+    await runInDurableObject(stub, (_obj, state) => {
+      state.storage.sql.exec('UPDATE docs SET bytes = ? WHERE key = ?', new Uint8Array([1, 2, 3, 4]), 'f:notes.md')
+    })
+    await evictDurableObject(stub, { webSockets: 'close' })
+    const c = await Client.joined(id, 'k')
+    await until(() => c.docs.has('f:inbox.md'), 'c gets the good doc')
+    expect(c.docs.has('f:notes.md')).toBe(false)
+    c.change('f:notes.md', (d) => { (d.items as unknown[]).push('ignored') }) // not accepted, not overwritten
+    c.change('f:inbox.md', (d) => { (d.items as unknown[]).push('still syncing') })
+    const d = await Client.joined(id, 'k')
+    await until(() => (d.docs.get('f:inbox.md')?.items as unknown[] | undefined)?.length === 2, 'd gets the edit')
+    expect(d.docs.has('f:notes.md')).toBe(false)
+    const stored = await runInDurableObject(stub, (_obj, state) =>
+      [...new Uint8Array(state.storage.sql.exec<{ bytes: ArrayBuffer }>('SELECT bytes FROM docs WHERE key = ?', 'f:notes.md').one().bytes)])
+    expect(stored).toEqual([1, 2, 3, 4])
+    c.close()
+    d.close()
   })
 
   it('ignores malformed frames after hello', async () => {

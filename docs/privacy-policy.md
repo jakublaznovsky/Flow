@@ -8,7 +8,7 @@ desktop and phone.
 ## Without sync
 
 Flow keeps your plans in files on your own device. If you do not turn on sync, Flow does not send
-your plans anywhere.
+your plans anywhere, except to Anthropic when you use an AI feature (see below).
 
 ## What sync sends
 
@@ -32,11 +32,13 @@ anyone who has the code can read and change the synced plans, so keep it private
 end-to-end encrypted.
 
 Like any website, Cloudflare's network sees your device's IP address when Flow connects. Flow uses
-it only to limit how often new sync spaces can be created. Flow does not store it with your plans.
+it only to limit how often sync spaces can be created or their pairing code changed. Flow does not
+store it with your plans.
 
 ## No analytics
 
-Flow does not use analytics or tracking. The sync server does not log the content of your plans or your pairing code.
+Flow does not use analytics or tracking. The sync server does not log the content of your plans or
+your pairing code.
 
 ## Claude AI features
 

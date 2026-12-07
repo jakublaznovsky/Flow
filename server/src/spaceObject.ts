@@ -44,8 +44,9 @@ export class SpaceObject extends DurableObject<Env> {
 
   /** Replace the secret (authenticated with the current one) and drop every connected socket. */
   async rotate(secret: string, newHash: string): Promise<boolean> {
-    const stored = this.storedHash()
-    if (stored === null || !(await this.matches(secret, stored))) return false
+    const hash = await secretHash(secret)
+    // No await from here on: the check and the update see the same stored hash.
+    if (!this.matches(hash, this.storedHash())) return false
     this.ctx.storage.sql.exec('UPDATE meta SET v = ? WHERE k = ?', newHash, 'secret_hash')
     for (const ws of this.ctx.getWebSockets()) {
       this.states.delete(ws)
@@ -86,9 +87,10 @@ export class SpaceObject extends DurableObject<Env> {
         ws.close(CLOSE_POLICY, 'hello first')
         return
       }
-      const stored = this.storedHash()
-      if (stored === null) return this.deny(ws, 'unknown-space')
-      if (!(await this.matches(frame.secret, stored))) return this.deny(ws, 'secret')
+      if (this.storedHash() === null) return this.deny(ws, 'unknown-space')
+      const hash = await secretHash(frame.secret)
+      // Read the stored hash after the await, so a rotation meanwhile is always seen.
+      if (!this.matches(hash, this.storedHash())) return this.deny(ws, 'secret')
       if (frame.schema > SCHEMA) return this.deny(ws, 'schema')
       ws.serializeAttachment({ authed: true } satisfies Attachment)
       this.send(ws, { t: 'ok' })
@@ -102,6 +104,7 @@ export class SpaceObject extends DurableObject<Env> {
 
   private receive(ws: WebSocket, key: string, msg: Uint8Array): void {
     const old = this.load(key)
+    if (!old) return
     const oldHeads = Automerge.getHeads(old)
     let doc: Doc
     let state: Automerge.SyncState
@@ -132,7 +135,9 @@ export class SpaceObject extends DurableObject<Env> {
   }
 
   private sendFor(ws: WebSocket, key: string): void {
-    const [state, msg] = Automerge.generateSyncMessage(this.load(key), this.stateOf(ws, key))
+    const doc = this.load(key)
+    if (!doc) return
+    const [state, msg] = Automerge.generateSyncMessage(doc, this.stateOf(ws, key))
     this.statesOf(ws).set(key, state)
     if (msg) this.send(ws, { t: 'sync', doc: key, msg: toBase64(msg) })
   }
@@ -160,8 +165,10 @@ export class SpaceObject extends DurableObject<Env> {
     return this.statesOf(ws).get(key) ?? Automerge.initSyncState()
   }
 
-  private async matches(secret: string, stored: string): Promise<boolean> {
-    const a = new TextEncoder().encode(await secretHash(secret))
+  /** `hash` equals the stored hash (constant time; false when there is none). */
+  private matches(hash: string, stored: string | null): boolean {
+    if (stored === null) return false
+    const a = new TextEncoder().encode(hash)
     const b = new TextEncoder().encode(stored)
     return a.byteLength === b.byteLength && crypto.subtle.timingSafeEqual(a, b)
   }
@@ -188,8 +195,12 @@ export class SpaceObject extends DurableObject<Env> {
     return this.ctx.storage.sql.exec<{ key: string }>('SELECT DISTINCT key FROM docs ORDER BY key').toArray().map((r) => r.key)
   }
 
-  /** The document for `key`: cached, else loaded from storage, else a new empty one (not stored until it changes). */
-  private load(key: string): Doc {
+  /**
+   * The document for `key`: cached, else loaded from storage, else a new empty one (not stored
+   * until it changes). Null when the stored bytes do not load: that key is left alone (never
+   * overwritten, nothing sent or accepted for it) and the other documents carry on.
+   */
+  private load(key: string): Doc | null {
     let doc = this.docs.get(key)
     if (doc) return doc
     const parts = this.ctx.storage.sql.exec<{ bytes: ArrayBuffer }>('SELECT bytes FROM docs WHERE key = ? ORDER BY part', key).toArray()
@@ -201,7 +212,11 @@ export class SpaceObject extends DurableObject<Env> {
         bytes.set(new Uint8Array(p.bytes), at)
         at += p.bytes.byteLength
       }
-      doc = Automerge.load(bytes)
+      try {
+        doc = Automerge.load(bytes)
+      } catch {
+        return null
+      }
     } else {
       doc = Automerge.init()
     }

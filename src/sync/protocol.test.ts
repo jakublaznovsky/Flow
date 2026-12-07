@@ -15,6 +15,10 @@ describe('wire protocol', () => {
     for (const f of frames) expect(decode(encode(f))).toEqual(f)
   })
 
+  it('accepts a secret of up to 256 characters', () => {
+    expect(decode(JSON.stringify({ t: 'hello', secret: 'x'.repeat(256), schema: 1 }))).toEqual({ t: 'hello', secret: 'x'.repeat(256), schema: 1 })
+  })
+
   it('drops unknown fields on decode', () => {
     expect(decode('{"t":"ok","extra":1}')).toEqual({ t: 'ok' })
   })
@@ -27,6 +31,7 @@ describe('wire protocol', () => {
       '{"t":"hello","secret":"s","schema":1.5}',
       '{"t":"hello","secret":"s","schema":-1}',
       '{"t":"hello","secret":7,"schema":1}',
+      JSON.stringify({ t: 'hello', secret: 'x'.repeat(257), schema: 1 }),
       '{"t":"denied","reason":"other"}',
       '{"t":"sync","doc":"","msg":"AA=="}',
       '{"t":"sync","doc":"index"}',

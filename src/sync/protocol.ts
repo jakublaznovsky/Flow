@@ -20,6 +20,8 @@ export const SCHEMA = 1
 export const MAX_DOC_BYTES = 5 * 1024 * 1024
 /** Longest accepted document key. */
 export const MAX_DOC_KEY = 512
+/** Longest accepted secret in `hello` (a 128-bit secret is far shorter in any text encoding). */
+export const MAX_SECRET = 256
 
 const DENIED = new Set(['secret', 'schema', 'unknown-space'])
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
@@ -45,7 +47,7 @@ export function decode(text: unknown): Frame | null {
   const o = v as Record<string, unknown>
   switch (o.t) {
     case 'hello':
-      return isStr(o.secret) && o.secret.length > 0 && Number.isSafeInteger(o.schema) && (o.schema as number) >= 0
+      return isStr(o.secret) && o.secret.length > 0 && o.secret.length <= MAX_SECRET && Number.isSafeInteger(o.schema) && (o.schema as number) >= 0
         ? { t: 'hello', secret: o.secret, schema: o.schema as number }
         : null
     case 'ok':
