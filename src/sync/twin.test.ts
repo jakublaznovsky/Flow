@@ -309,3 +309,142 @@ describe('paths', () => {
     expect(() => parseForPath('README.md', '# hi', today)).toThrow()
   })
 })
+
+// Regression tests from the task 2 review.
+describe('lists exist from genesis (no list created twice)', () => {
+  const day = (planned: string[], done: string[], focus: string[] = []) =>
+    `---\ndate: 2026-12-07\nplanned:${planned.length ? '\n' + planned.map((p) => `  - ${p}`).join('\n') : ' []'}\n` +
+    `done:${done.length ? '\n' + done.map((r) => `  - ref: ${r}\n    title: x\n    project: P`).join('\n') : ' []'}\n` +
+    `${focus.length ? 'focus:\n' + focus.map((r) => `  - ref: ${r}\n    title: x\n    project: P\n    minutes: 5`).join('\n') + '\n' : ''}---\n`
+  const merge = (a: Automerge.Doc<Twin>, b: Automerge.Doc<Twin>) => Automerge.merge(Automerge.clone(a), b)
+  const proj = (tasks: string, extra = '') => `---\ntitle: P\nstatus: active\ncolor: "#4f8cff"\n${extra}created: 2026-11-03\ntasks:\n${tasks}---\n`
+  const task = (id: string) => `  - id: ${id}\n    title: A\n    status: todo\n    created: 2026-11-03\n`
+
+  it('genesis lists render back exactly (empty focus and steps are left out)', () => {
+    for (const t of [day([], []), day(['a/t1'], []), proj(task('t1'))]) {
+      const path = t.includes('date:') ? 'days/2026-12-07.md' : 'projects/p.md'
+      expect(twinToText(fromText(path, t))).toBe(t)
+    }
+  })
+
+  it('same day created on both with different lists (B also logs focus) → both planned refs', () => {
+    const p = 'days/2026-12-07.md'
+    const d = parseDay(today, twinToText(merge(applyText(fresh(p), null, day(['a/t1'], [])), applyText(fresh(p), null, day(['b/t2'], [], ['b/t2'])))))
+    expect([...d.planned].sort()).toEqual(['a/t1', 'b/t2'])
+    expect(d.focus.map((f) => f.ref)).toEqual(['b/t2'])
+  })
+
+  it('shared day at different heads, both add the first focus entry → both', () => {
+    const p = 'days/2026-12-07.md'
+    const t0 = day(['x/t1'], [])
+    const base = fromText(p, t0)
+    const t1 = day(['x/t1', 'x/t9'], [])
+    const a = applyText(applyText(Automerge.clone(base), t0, t1), t1, day(['x/t1', 'x/t9'], [], ['a/t1']))
+    const b = applyText(Automerge.clone(base), t0, day(['x/t1'], [], ['b/t2']))
+    const d = parseDay(today, twinToText(merge(a, b)))
+    expect(d.focus.map((f) => f.ref).sort()).toEqual(['a/t1', 'b/t2'])
+    expect(d.planned).toEqual(['x/t1', 'x/t9'])
+  })
+
+  it('first step added to the same task on both → both steps', () => {
+    const p = 'projects/p.md'
+    const t0 = proj(task('t1'))
+    const withStep = (s: string) => proj(task('t1') + `    steps:\n      - text: ${s}\n        done: false\n`)
+    const base = fromText(p, t0)
+    const out = twinToText(merge(applyText(Automerge.clone(base), t0, withStep('from A')), applyText(Automerge.clone(base), t0, withStep('from B'))))
+    expect(parseProject('p', out, today).tasks[0].steps?.map((s) => s.text).sort()).toEqual(['from A', 'from B'])
+  })
+
+  it('same project created on both (one with an extra map field) → both tasks', () => {
+    const p = 'projects/p.md'
+    for (const extra of ['', 'meta:\n  k: v\n']) {
+      const out = twinToText(merge(applyText(fresh(p), null, proj(task('t1-aaaa'))), applyText(fresh(p), null, proj(task('t1-bbbb'), extra))))
+      const pr = parseProject('p', out, today)
+      expect(pr.tasks.map((t) => t.id).sort()).toEqual(['t1-aaaa', 't1-bbbb'])
+      if (extra) expect(pr.extra.meta).toEqual({ k: 'v' })
+    }
+  })
+})
+
+describe('body hunks on a stale before', () => {
+  const stale = (t0: string, remote: string, local: string) => {
+    const base = fromText('notes.md', t0)
+    const merged = Automerge.merge(Automerge.clone(base), applyText(Automerge.clone(base), t0, remote))
+    return twinToText(applyText(merged, t0, local))
+  }
+  it('keeps a remote edit on the line next to a local edit', () => {
+    expect(stale('l1\nl2\nl3\nl4\n', 'l1\nl2 R\nl3\nl4\n', 'l1\nl2\nl3 L\nl4\n')).toBe('l1\nl2 R\nl3 L\nl4\n')
+  })
+  it('keeps remote inserted lines while a local edit lands elsewhere', () => {
+    expect(stale('a\nb\nc\nd\ne\n', 'a\nb\nNEW\nc\nd\ne\n', 'a\nb\nc\nd\nE\n')).toBe('a\nb\nNEW\nc\nd\nE\n')
+  })
+  it('a line deleted remotely but edited locally comes back edited', () => {
+    expect(stale('a\nb\nc\n', 'a\nc\n', 'a\nb2\nc\n')).toBe('a\nb2\nc\n')
+  })
+  it('repeated blank lines do not confuse the mapping', () => {
+    expect(stale('x\n\ny\n\nz\n', 'x\n\nY\n\nz\n', 'x\n\ny\n\nZ\n')).toBe('x\n\nY\n\nZ\n')
+  })
+  it('same-line edits from a fresh before merge by character', () => {
+    const t0 = 'hello world\n'
+    const base = fromText('notes.md', t0)
+    const out = twinToText(Automerge.merge(applyText(Automerge.clone(base), t0, 'hello big world\n'), applyText(Automerge.clone(base), t0, 'hello world!\n')))
+    expect(out).toBe('hello big world!\n')
+  })
+})
+
+describe('values', () => {
+  const odd = ['"123"', '"true"', '"2026-12-07"', '"null"', "'a: b'", '"# hash"', '"t12-ab3c"', '"multi\\nline\\n"', '"  lead"',
+    '"yes"', '"0x1F"', '"1e3"', '"~"', '"-"', '"[x]"', '"{a}"', '"@at"', '"%p"']
+  it.each(odd)('odd string %s keeps its value', (v) => {
+    const text = `---\nitems:\n  - id: i1\n    text: ${v}\n    created: 2026-11-03\n    time: ${v}\nweek: ${v}\n---\n`
+    expect(parseInbox(twinToText(fromText('inbox.md', text)), today)).toEqual(parseInbox(text, today))
+  })
+  it('Flow text with odd titles and unknown fields keeps its values', () => {
+    const texts = ['123', 'true', 'a: b', '# x', 'multi\nline', ' lead', "it's", 'é ünï', 'x'.repeat(200), '2026-12-07', 'null']
+    const text = serializeInbox({ items: texts.map((t, n) => ({ id: 'i' + n, text: t, created: '2026-11-03', extra: {} })),
+      extra: { zeta: 1, alpha: { b: 1, a: 2 }, title: 'x' }, body: '' })
+    expect(parseInbox(twinToText(fromText('inbox.md', text)), today)).toEqual(parseInbox(text, today))
+  })
+  it('refuses an integer beyond the safe range instead of changing it', () => {
+    const text = '---\nitems: []\nbig: 12345678901234567890\n---\n'
+    expect(() => applyText(fresh('inbox.md'), null, text)).toThrow('big is an integer too large to sync exactly')
+  })
+  it('floats, null and infinity are kept', () => {
+    const text = '---\nitems: []\nf: 1.5\nn: null\ninf: .inf\n---\n'
+    expect(parseInbox(twinToText(fromText('inbox.md', text)), today)).toEqual(parseInbox(text, today))
+  })
+})
+
+describe('id lists under concurrency', () => {
+  const p = 'projects/p.md'
+  const t0 = `---\ntitle: P\nstatus: active\ncolor: "#4f8cff"\ncreated: 2026-11-03\ntasks:\n  - id: t1\n    title: A\n    status: todo\n    created: 2026-11-03\n  - id: t2\n    title: B\n    status: todo\n    created: 2026-11-03\n---\n`
+  const pr = parseProject('p', t0, today)
+  const swapped = serializeProject({ ...pr, tasks: [pr.tasks[1], pr.tasks[0]] })
+  const titles = (text: string) => parseProject('p', text, today).tasks.map((t) => `${t.id}:${t.title}`)
+
+  it('reorder on A, edit a task that stays in place on B → both', () => {
+    // A's swap keeps t2 in place and moves t1 (the item outside the longest kept run).
+    const base = fromText(p, t0)
+    const out = twinToText(Automerge.merge(applyText(Automerge.clone(base), t0, swapped), applyText(Automerge.clone(base), t0, t0.replace('title: B', 'title: B edited'))))
+    expect(titles(out)).toEqual(['t2:B edited', 't1:A'])
+  })
+
+  it('the same reorder on both devices shows each task once, and the next save removes the duplicate', () => {
+    const base = fromText(p, t0)
+    const merged = Automerge.merge(applyText(Automerge.clone(base), t0, swapped), applyText(Automerge.clone(base), t0, swapped))
+    expect((Automerge.toJS(merged).frontmatter.tasks as unknown[]).length).toBe(3) // t2 inserted on both sides
+    const out = twinToText(merged)
+    expect(titles(out)).toEqual(['t2:B', 't1:A'])
+    const saved = applyText(merged, out, out.replace('title: A', 'title: A2'))
+    expect((Automerge.toJS(saved).frontmatter.tasks as unknown[]).length).toBe(2)
+    expect(titles(twinToText(saved))).toEqual(['t2:B', 't1:A2'])
+  })
+
+  it('KNOWN LIMIT: a task deleted on A (e.g. parked) while edited on B stays deleted; the edit is lost', () => {
+    // Automerge drops edits inside a deleted list element; spec §13.3 accepts this for moves within v1.
+    const base = fromText(p, t0)
+    const del = t0.replace(/ {2}- id: t2\n(?: {4}.*\n)+/, '')
+    const out = twinToText(Automerge.merge(applyText(Automerge.clone(base), t0, del), applyText(Automerge.clone(base), t0, t0.replace('title: B', 'title: B edited'))))
+    expect(titles(out)).toEqual(['t1:A'])
+  })
+})

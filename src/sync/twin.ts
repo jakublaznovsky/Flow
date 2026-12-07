@@ -1,6 +1,7 @@
 import * as Automerge from '@automerge/automerge'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { Scalar } from 'yaml'
+import { classify } from '../storage/flowRepo'
 import { joinFrontmatter, splitFrontmatter } from '../storage/frontmatter'
 
 /** The twin of one synced file: its YAML frontmatter as JSON values and its Markdown body (Automerge text). */
@@ -23,13 +24,30 @@ const toHex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).pad
 const actorFor = (seed: string) => toHex(sha256(new TextEncoder().encode(seed)).slice(0, 16))
 
 /**
+ * The lists every file of a kind has, created once in genesis. Two devices that create the same path
+ * offline then insert into the same list objects (a list created on each side would hide the other).
+ */
+const SKELETONS: Record<string, string[]> = {
+  day: ['planned', 'done', 'focus'],
+  project: ['tasks'],
+  inbox: ['items'],
+  calendar: ['items'],
+}
+/** Top-level lists that exist in a twin from genesis on; a file without one means "empty", never "delete". */
+const KNOWN_LISTS = new Set(Object.values(SKELETONS).flat())
+
+/**
  * The first change of a document: identical bytes on every device for the same inputs, so two
- * devices that create the same path offline share history and merge. The fixed actor is used only
- * for this change; `Automerge.load` gives each device its own actor for every later change.
+ * devices that create the same path offline share history and merge. It holds the file kind's
+ * lists (from the path in `docKey`, `'f:' + path`). The fixed actor is used only for this change;
+ * `Automerge.load` gives each device its own actor for every later change.
  */
 export function genesis(spaceId: string, docKey: string): Uint8Array {
+  const kind = docKey.startsWith('f:') ? classify(docKey.slice(2))?.kind : undefined
+  const lists = (kind && SKELETONS[kind]) || []
   const doc = Automerge.change(Automerge.init<Twin>({ actor: actorFor(spaceId + '\0' + docKey) }), { time: 0 }, (d) => {
     d.frontmatter = {}
+    for (const k of lists) d.frontmatter[k] = []
     d.body = ''
   })
   return Automerge.save(doc)
@@ -57,19 +75,52 @@ const quoted = (s: string): Scalar => {
   return node
 }
 
-/** The frontmatter as Flow writes it: key order, `time` values and a calendar file's `week` double-quoted. */
+/**
+ * Keep the first item of each id in a list of id'd maps (concurrent moves of one item on two
+ * devices leave it twice; position order is the same on every device, so all keep the same copy).
+ */
+function dedupeById<T>(list: T[]): T[] {
+  if (!list.every((x) => isObj(x) && typeof x.id === 'string' && x.id !== '')) return list
+  const seen = new Set<string>()
+  return list.filter((x) => {
+    const id = (x as Obj).id as string
+    if (seen.has(id)) return false
+    seen.add(id)
+    return true
+  })
+}
+
+/** The document's frontmatter as plain values, duplicate ids removed (what applyText and rendering see). */
+function view(v: unknown): unknown {
+  if (Array.isArray(v)) return dedupeById(v).map(view)
+  if (!isObj(v)) return v
+  const out: Obj = {}
+  for (const k of Object.keys(v)) out[k] = view(v[k])
+  return out
+}
+
+/**
+ * The frontmatter as Flow writes it: key order, `time` values and a calendar file's `week`
+ * double-quoted, and the empty lists Flow omits left out (a day's `focus`, a task's `steps`).
+ */
 function render(frontmatter: Obj): Obj {
-  const walk = (v: unknown): unknown => {
-    if (Array.isArray(v)) return v.map(walk)
+  const walk = (v: unknown, inTasks: boolean): unknown => {
+    if (Array.isArray(v)) return v.map((x) => walk(x, false))
     if (!isObj(v)) return v
     const out: Obj = {}
     for (const k of sortKeys(v)) {
       const x = v[k]
-      out[k] = k === 'time' && typeof x === 'string' ? quoted(x) : walk(x)
+      if (inTasks && k === 'steps' && Array.isArray(x) && x.length === 0) continue
+      out[k] = k === 'time' && typeof x === 'string' ? quoted(x) : walk(x, false)
     }
     return out
   }
-  const out = walk(frontmatter) as Obj
+  const out: Obj = {}
+  for (const k of sortKeys(frontmatter)) {
+    const x = frontmatter[k]
+    if (k === 'focus' && Array.isArray(x) && x.length === 0) continue
+    out[k] = k === 'tasks' && Array.isArray(x) ? x.map((t) => walk(t, true)) : walk(x, false)
+  }
   // A calendar week file (week + items) quotes its week; a review's week stays plain.
   if (typeof frontmatter.week === 'string' && hasOwn(frontmatter, 'items')) out.week = quoted(frontmatter.week)
   return out
@@ -78,7 +129,7 @@ function render(frontmatter: Obj): Obj {
 /** The file text of a twin. Empty frontmatter renders as the bare body (as Flow writes `notes.md`). */
 export function twinToText(doc: Automerge.Doc<Twin>): string {
   const { frontmatter, body } = Automerge.toJS(doc)
-  const fm = isObj(frontmatter) ? frontmatter : {}
+  const fm = isObj(frontmatter) ? (view(frontmatter) as Obj) : {}
   const text = typeof body === 'string' ? body : ''
   if (Object.keys(fm).length === 0 && !/^(?:﻿)?(?:[ \t\r]*\n)*---[ \t\r]*(?:\n|$)/.test(text)) return text
   return joinFrontmatter(render(fm), text)
@@ -162,7 +213,7 @@ function diffMap(obj: Obj, base: Obj, after: Obj): void {
     if (hasOwn(base, k) && same(base[k], after[k])) continue
     if (!hasOwn(obj, k)) obj[k] = plain(after[k])
     else if (hasOwn(base, k)) setOrRecurse(obj, k, base[k], after[k])
-    // New here, but the document already has the key (made by `withContainers` or elsewhere): merge into it.
+    // New here, but the document already has the key (a genesis list, or added elsewhere): merge into it.
     else setOrRecurse(obj, k, Array.isArray(after[k]) ? [] : isObj(after[k]) ? {} : undefined, after[k])
   }
   for (const k of Object.keys(base)) if (!hasOwn(after, k) && hasOwn(obj, k)) delete obj[k]
@@ -189,6 +240,7 @@ function diffIdList(list: unknown[], base: (Obj & { id: string })[], after: (Obj
   const baseById = new Map(base.map((x) => [x.id, x]))
   const afterById = new Map(after.map((x) => [x.id, x]))
   const indexOf = (id: string) => list.findIndex((x) => isObj(x) && x.id === id)
+  removeDuplicateIds(list)
 
   for (const b of base) {
     if (afterById.has(b.id)) continue
@@ -233,6 +285,26 @@ function diffIdList(list: unknown[], base: (Obj & { id: string })[], after: (Obj
       list.splice(++prev, 0, plain(t)) // new here, or deleted elsewhere but edited here (the edit wins)
     }
   }
+}
+
+/** Delete later copies of an id from a document list (see `dedupeById`). */
+function removeDuplicateIds(list: unknown[]): void {
+  const seen = new Set<string>()
+  const extra: number[] = []
+  list.forEach((x, i) => {
+    if (!isObj(x) || typeof x.id !== 'string' || x.id === '') return
+    if (seen.has(x.id)) extra.push(i)
+    else seen.add(x.id)
+  })
+  for (const i of extra.reverse()) list.splice(i, 1)
+}
+
+/** Every id'd list in the document, recursively, loses its duplicate ids. */
+function removeAllDuplicateIds(v: unknown): void {
+  if (Array.isArray(v)) {
+    if (v.every((x) => isObj(x) && typeof x.id === 'string' && x.id !== '')) removeDuplicateIds(v)
+    for (const x of v) removeAllDuplicateIds(x)
+  } else if (isObj(v)) for (const k of Object.keys(v)) removeAllDuplicateIds(v[k])
 }
 
 type Op = { at: number; kind: 'mod'; base: unknown; after: unknown } | { at: number; kind: 'del' } | { at: number; kind: 'ins'; values: unknown[] }
@@ -302,8 +374,9 @@ const lines = (t: string): string[] => (t === '' ? [] : t.split(/(?<=\n)/))
 
 /**
  * Body: Automerge text diff. When the document's body is no longer `base` (merged edits this side
- * has not seen), only the changed lines' region is replaced, between the nearest lines both still
- * share, so edits elsewhere survive.
+ * has not seen), each changed hunk (base lines → after lines) is mapped onto the current body by
+ * the base lines it replaces, and only those lines are replaced, so edits elsewhere (even on the
+ * next line) survive. A hunk whose base lines are all gone or changed there is inserted (the edit wins).
  */
 function diffBody(d: Twin, base: string, current: string, after: string): void {
   if (base === after) return
@@ -314,44 +387,61 @@ function diffBody(d: Twin, base: string, current: string, after: string): void {
   const lb = lines(base)
   const la = lines(after)
   const lc = lines(current)
-  const [p, s] = trim(lb, la)
-  const map = align(lb, lc)
-  let j = p - 1
-  while (j >= 0 && map[j] < 0) j--
-  let k = lb.length - s
-  while (k < lb.length && map[k] < 0) k++
-  const cFrom = j >= 0 ? map[j] + 1 : 0
-  const cTo = k < lb.length ? map[k] : lc.length
-  const oldText = lc.slice(cFrom, cTo).join('')
-  const newText = la.slice(j + 1, k + la.length - lb.length).join('')
-  const offset = lc.slice(0, cFrom).join('').length
-  let pre = 0
-  while (pre < oldText.length && pre < newText.length && oldText[pre] === newText[pre]) pre++
-  let suf = 0
-  while (suf < oldText.length - pre && suf < newText.length - pre && oldText[oldText.length - 1 - suf] === newText[newText.length - 1 - suf]) suf++
-  if (pre === oldText.length && pre === newText.length) return
-  Automerge.splice(d, ['body'], offset + pre, oldText.length - pre - suf, newText.slice(pre, newText.length - suf))
+  const toAfter = align(lb, la)
+  const toCur = align(lb, lc)
+  /** Where in the current lines a base line sits, for inserting before base line `i`. */
+  const insertAt = (i: number): number => {
+    for (let j = i - 1; j >= 0; j--) if (toCur[j] >= 0) return toCur[j] + 1
+    for (let j = i; j < lb.length; j++) if (toCur[j] >= 0) return toCur[j]
+    return lc.length
+  }
+  const edits: { from: number; to: number; text: string }[] = [] // in current lines
+  for (let i = 0, j = 0; i < lb.length || j < la.length;) {
+    if (i < lb.length && toAfter[i] === j) { i++; j++; continue }
+    const bFrom = i
+    while (i < lb.length && toAfter[i] < 0) i++
+    const aTo = i < lb.length ? toAfter[i] : la.length
+    const text = la.slice(j, aTo).join('')
+    const mapped = toCur.slice(bFrom, i).filter((c) => c >= 0)
+    if (mapped.length > 0) edits.push({ from: mapped[0], to: mapped[mapped.length - 1] + 1, text })
+    else edits.push({ from: insertAt(bFrom), to: insertAt(bFrom), text })
+    j = aTo
+  }
+  const starts = [0]
+  for (const l of lc) starts.push(starts[starts.length - 1] + l.length)
+  // From the end, so earlier offsets stay valid; at one position the later hunk goes first.
+  for (const e of edits.reverse()) {
+    const oldText = lc.slice(e.from, e.to).join('')
+    let pre = 0
+    while (pre < oldText.length && pre < e.text.length && oldText[pre] === e.text[pre]) pre++
+    let suf = 0
+    while (suf < oldText.length - pre && suf < e.text.length - pre && oldText[oldText.length - 1 - suf] === e.text[e.text.length - 1 - suf]) suf++
+    if (pre === oldText.length && pre === e.text.length) continue
+    Automerge.splice(d, ['body'], starts[e.from] + pre, oldText.length - pre - suf, e.text.slice(pre, e.text.length - suf))
+  }
 }
 
 /**
- * Two devices that both add the same frontmatter list or map (e.g. `planned` of a day file both
- * created from genesis) would each create their own object at that key, and one would hide the
- * other. So a missing top-level list/map is first created empty by a deterministic change (actor
- * from the document's heads and the keys, time 0): devices at the same heads make byte-identical
- * changes, which merge as one, and their entries then go into the same list.
+ * The shape the diff works on: a known list the document holds (from genesis) stays a list, empty
+ * when the text lacks it; every task has a `steps` list from its creation, so two devices adding a
+ * first step share it. Rendering leaves the empty ones out again where Flow does.
  */
-function withContainers(doc: Automerge.Doc<Twin>, data: Obj): Automerge.Doc<Twin> {
-  const fm: unknown = doc.frontmatter
-  if (!isObj(fm)) return doc
-  const missing = Object.keys(data).sort().filter((k) => (Array.isArray(data[k]) || isObj(data[k])) && !hasOwn(fm, k))
-  if (missing.length === 0) return doc
-  const shape = missing.map((k) => `${k}:${Array.isArray(data[k]) ? 'list' : 'map'}`).join('\0')
-  const actor = actorFor(`containers\0${[...Automerge.getHeads(doc)].sort().join(',')}\0${shape}`)
-  const made = Automerge.change(Automerge.clone(doc, { actor }), { time: 0 }, (d) => {
-    for (const k of missing) d.frontmatter[k] = Array.isArray(data[k]) ? [] : {}
-  })
-  const change = Automerge.getLastLocalChange(made)
-  return change ? Automerge.applyChanges(doc, [change])[0] : doc
+function normalize(data: Obj, docFm: Obj): Obj {
+  const out: Obj = { ...data }
+  for (const k of KNOWN_LISTS) if (!hasOwn(out, k) && Array.isArray(docFm[k])) out[k] = []
+  if (Array.isArray(docFm.tasks) && Array.isArray(out.tasks)) {
+    out.tasks = out.tasks.map((t) => (isObj(t) && !hasOwn(t, 'steps') ? { ...t, steps: [] } : t))
+  }
+  return out
+}
+
+/** Automerge stores integral numbers as 64-bit integers; one beyond the safe range would change. */
+function checkNumbers(v: unknown, where: string): void {
+  if (typeof v === 'number' && Number.isInteger(v) && !Number.isSafeInteger(v)) {
+    throw new Error(`${where || 'a value'} is an integer too large to sync exactly`)
+  }
+  if (Array.isArray(v)) v.forEach((x, i) => checkNumbers(x, `${where}[${i}]`))
+  else if (isObj(v)) for (const k of Object.keys(v)) checkNumbers(v[k], where ? `${where}.${k}` : k)
 }
 
 /**
@@ -360,16 +450,21 @@ function withContainers(doc: Automerge.Doc<Twin>, data: Obj): Automerge.Doc<Twin
  * have valid frontmatter (callers only pass text that Flow's strict parser accepted).
  */
 export function applyText(doc: Automerge.Doc<Twin>, before: string | null, after: string): Automerge.Doc<Twin> {
-  const next = splitFrontmatter(after)
+  const parsed = splitFrontmatter(after)
+  checkNumbers(parsed.data, '')
   const cur = Automerge.toJS(doc)
+  const curFm = isObj(cur.frontmatter) ? (view(cur.frontmatter) as Obj) : {}
   const curBody = typeof cur.body === 'string' ? cur.body : ''
-  const base = before === null
-    ? { data: isObj(cur.frontmatter) ? cur.frontmatter : {}, body: curBody }
-    : splitFrontmatter(before)
+  const next = { data: normalize(parsed.data, curFm), body: parsed.body }
+  const raw = before === null ? { data: curFm, body: curBody } : splitFrontmatter(before)
+  const base = { data: normalize(raw.data, curFm), body: raw.body }
   if (base.body === next.body && same(base.data, next.data)) return doc
-  return Automerge.change(withContainers(doc, next.data), (d) => {
+  return Automerge.change(doc, (d) => {
     if (!isObj(d.frontmatter)) d.frontmatter = plain(next.data) as Obj
-    else diffMap(d.frontmatter, base.data, next.data)
+    else {
+      removeAllDuplicateIds(d.frontmatter)
+      diffMap(d.frontmatter, base.data, next.data)
+    }
     if (typeof d.body !== 'string') d.body = next.body
     else diffBody(d, base.body, curBody, next.body)
   })
