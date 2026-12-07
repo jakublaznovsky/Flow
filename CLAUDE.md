@@ -176,7 +176,20 @@ Data is Markdown files with YAML frontmatter in a user-chosen folder. See
   inbox.md, the project or (today/done) the day file is skipped. The picker's last option
   "+ New project" swaps to an input ("New project name"): Enter (non-blank) runs `createProject` +
   the promotion in ONE apply (neither happens without the other); Escape there returns to the list
-  (focus on "+ New project"); Escape in the list cancels. Escape/cancel never changes anything.
+  (focus on "+ New project"); Escape anywhere else cancels (window capture: no other handler or
+  shortcut sees it); a pointer-down outside the picker cancels, except while the name input holds
+  text. The picker closes (pending cleared) once its item is gone from the inbox (deleted, or id/text
+  changed by a reload). Escape/cancel never changes anything. Done only: "No project" row after the
+  projects, before "+ New project" (never preselected unless no active project) →
+  `completeInboxItem(d, id, today)`: item leaves inbox.md, today's `done` gets `{ref: 'inbox/<id>',
+  title: text, project: '', extra: item extra minus ref/title/project, + created}`; one apply; no
+  change if inbox.md or the day file is skipped. Inbox ids are never reused (`nextInboxIdFor`
+  counts `inbox/iN` done refs).
+- Project-less done entries (`isLooseDone`: project '', ref `inbox/…`; serialized without `project`):
+  the Done bar shows today's as compact cards (ticked checkbox, title, muted "No project" pill; not
+  draggable, no checklist/calendar; counted in N; hidden under a project filter); unticking =
+  `reopenLooseDone` (new Parking lot item, same text/extra, original `created`, entry removed, one apply). Counted in day
+  totals/heatmap, never under a project (`projectProgress`, ids, filters); prompts say "(no project)".
 - Parking a task: text `<title> — first step: X; steps: a ✓, b; planned: <scheduled ?? planned>`
   (only parts present), task `extra` kept on the item; day files untouched; no change if inbox.md or
   the project file is skipped.

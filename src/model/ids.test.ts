@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest'
-import { slugify, uniqueSlug, nextTaskId, nextTaskIdFor, nextInboxId, nextCalendarItemId, configureIdSuffix, randomIdSuffix, PROJECT_COLORS, pickColor } from './ids'
+import { slugify, uniqueSlug, nextTaskId, nextTaskIdFor, nextInboxId, nextInboxIdFor, nextCalendarItemId, configureIdSuffix, randomIdSuffix, PROJECT_COLORS, pickColor } from './ids'
 import { emptyFlow } from './types'
 
 describe('slugify', () => {
@@ -52,6 +52,14 @@ describe('nextTaskIdFor', () => {
     expect(nextTaskIdFor(d, 'b')).toBe('t10')
     expect(nextTaskIdFor(d, 'none')).toBe('t1')
   })
+  it('ignores project-less done entries (inbox/<id>), even for a project slugged "inbox"', () => {
+    const d = emptyFlow()
+    d.projects.inbox = { slug: 'inbox', title: 'Inbox', status: 'active', color: '#000', created: '2026-11-01',
+      tasks: [{ id: 't1', title: 'x', status: 'todo', created: '2026-11-01', extra: {} }], body: '', extra: {} }
+    d.days['2026-11-02'] = { date: '2026-11-02', planned: [], focus: [], body: '', extra: {},
+      done: [{ ref: 'inbox/t9', title: 'gym', project: '', extra: {} }] }
+    expect(nextTaskIdFor(d, 'inbox')).toBe('t2')
+  })
 })
 
 describe('nextInboxId', () => {
@@ -93,5 +101,23 @@ describe('collision-free id suffix', () => {
     const d = emptyFlow()
     d.days['2026-11-04'] = { date: '2026-11-04', planned: ['p/t9-zz00'], done: [{ ref: 'p/t2', title: 'x', project: 'P', extra: {} }], focus: [], body: '', extra: {} } as never
     expect(nextTaskIdFor(d, 'p')).toBe('t10-ab12')
+  })
+  it('nextInboxIdFor counts suffixed loose done refs', () => {
+    configureIdSuffix(() => 'ab12')
+    const d = emptyFlow()
+    d.days['2026-11-04'] = { date: '2026-11-04', planned: [], focus: [], body: '', extra: {},
+      done: [{ ref: 'inbox/i7-zz00', title: 'gym', project: '', extra: {} }] }
+    expect(nextInboxIdFor(d)).toBe('i8-ab12')
+  })
+})
+
+describe('nextInboxIdFor', () => {
+  it('counts inbox/iN refs in every day\'s done list, so a done item\'s id is never reused', () => {
+    const d = emptyFlow()
+    d.inbox.items = [{ id: 'i2', text: 'a', created: '2026-11-01', extra: {} }]
+    expect(nextInboxIdFor(d)).toBe('i3')
+    d.days['2026-11-01'] = { date: '2026-11-01', planned: ['inbox/i9'], focus: [], body: '', extra: {},
+      done: [{ ref: 'inbox/i5', title: 'gym', project: '', extra: {} }, { ref: 'inbox/t8', title: 'p', project: 'Inbox', extra: {} }] }
+    expect(nextInboxIdFor(d)).toBe('i6')
   })
 })

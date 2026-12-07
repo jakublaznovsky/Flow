@@ -31,7 +31,7 @@ export function buildPlanPrompt(d: FlowData, today: ISODate): string {
     const done = doneOn(d, date)
     out.push(`### ${date}`)
     if (done.length === 0) out.push('Nothing done.')
-    for (const e of done) out.push(`- ${e.title} (${projectTitle(e.project)})`)
+    for (const e of done) out.push(e.project ? `- ${e.title} (${projectTitle(e.project)})` : `- ${e.title} (no project)`)
     out.push('')
   }
 

@@ -30,3 +30,5 @@ export const calendarPath = (week: string) => `calendar/${week}.md`;
 export const INBOX_PATH = 'inbox.md';
 export const NOTES_PATH = 'notes.md';
 export const emptyFlow = (): FlowData => ({ projects: {}, inbox: { items: [], body: '', extra: {} }, notes: { body: '', extra: {} }, days: {}, reviews: {}, calendar: {}, skipped: [] });
+/** A Parking lot item done without a project (`inbox/<id>`, project ''); it has no task. */
+export const isLooseDone = (e: DoneEntry): boolean => e.project === '' && e.ref.startsWith('inbox/')

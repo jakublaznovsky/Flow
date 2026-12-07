@@ -90,6 +90,16 @@ describe('projectProgress', () => {
     d.days['2026-11-03'] = day('2026-11-03', 3, [], 'other')
     expect(projectProgress(d, 'p', TODAY)).toEqual({ done: 2, total: 4, doneLast7: 3 })
   })
+  it('counts project-less done entries in the day totals, never under a project', () => {
+    const d = proj()
+    d.days[TODAY] = day(TODAY, 1, [], 'p')
+    d.days[TODAY].done.push({ ref: 'inbox/i1', title: 'Gym', project: '', extra: {} })
+    d.projects.inbox = { ...d.projects.p, slug: 'inbox', title: 'Inbox', tasks: [] }
+    expect(doneOn(d, TODAY)).toHaveLength(2)
+    expect(heatmap(d, TODAY, 1).flat().find((c) => c.date === TODAY)!.count).toBe(2)
+    expect(projectProgress(d, 'p', TODAY).doneLast7).toBe(1)
+    expect(projectProgress(d, 'inbox', TODAY).doneLast7).toBe(0)
+  })
   it('returns zeros for an unknown project', () => {
     expect(projectProgress(emptyFlow(), 'nope', TODAY)).toEqual({ done: 0, total: 0, doneLast7: 0 })
   })
