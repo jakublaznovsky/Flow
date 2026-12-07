@@ -41,6 +41,9 @@ if (typeof window !== 'undefined') window.addEventListener('pagehide', (e) => { 
 
 const reasonOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ')
 
+/** A write or remove through a retired view does nothing; one log line names the path (never the text). */
+const retiredWrite = (s: FileStore, path: string) => logIssue(s, path, 'not saved: the folder was moved aside to join')
+
 /**
  * Hands out `FileStore` views over the store currently in use (the folder, or the synced store over
  * it). While the app switches stores (`hold` … `set`), operations wait and then go to the new one,
@@ -48,7 +51,7 @@ const reasonOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).re
  * `useFlow` (keyed on the store) loads again from the new store.
  *
  * `hold({ retire: true })` (joining over a folder whose files are moved aside): views made before it
- * never write again (`write` / `remove` resolve without doing anything), so a save of data read from
+ * never write again (`write` / `remove` only log the path to flow-issues.log), so a save of data read from
  * the old folder cannot reach the joined space. `drain()` waits for operations that already passed
  * the gate (a write in flight lands before the folder is copied).
  */
@@ -104,9 +107,9 @@ export class StoreSwitch {
     return {
       list: (dir) => this.run((s) => s.list(dir)),
       read: (path) => this.run((s) => s.read(path)),
-      write: (path, text, base) => this.run((s) => (live() ? s.write(path, text, base) : Promise.resolve())),
+      write: (path, text, base) => this.run((s) => (live() ? s.write(path, text, base) : retiredWrite(s, path))),
       append: (path, text) => this.run((s) => s.append(path, text)),
-      remove: (path) => this.run((s) => (live() ? s.remove(path) : Promise.resolve())),
+      remove: (path) => this.run((s) => (live() ? s.remove(path) : retiredWrite(s, path))),
       watch: (cb) => this.run((s) => s.watch(cb)),
     }
   }

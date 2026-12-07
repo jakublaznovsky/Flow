@@ -33,7 +33,7 @@ export interface SyncSession {
   status(): SyncStatus
   onStatus(cb: (s: SyncStatus) => void): () => void
   code: string
-  /** Stop the connection, finish queued work, save everything (store, then space); ids lose their suffix. */
+  /** Stop the connection, finish queued work, save everything (store, then space); ids lose their suffix once no other session runs. */
   stop(): Promise<void>
   /** Make a new code (the old one stops working on every device), store it and return it. Restart the session after. */
   rotate(): Promise<string>
@@ -47,6 +47,23 @@ const ROOT_FILES = ['inbox.md', 'notes.md']
 const DIRS = ['projects', 'days', 'reviews', 'calendar']
 
 export { decodeCode }
+
+/**
+ * Sessions that turned the id suffix on and have not stopped yet. A late session (started after the
+ * startup fallback, then stopped) must not switch the suffix off under a newer live session, so the
+ * suffix goes off only when the last one stops.
+ */
+let suffixUsers = 0
+function suffixOn(): () => void {
+  suffixUsers++
+  configureIdSuffix(randomIdSuffix)
+  let done = false
+  return () => {
+    if (done) return
+    done = true
+    if (--suffixUsers === 0) configureIdSuffix(null)
+  }
+}
 
 /**
  * Start syncing with the stored code, or null when there is none (or it is not a code: logged).
@@ -66,7 +83,7 @@ export async function startSync(
   }
   const log = (reason: string) => { void logIssue(inner, 'sync', reason.replace(/^sync: /, '')) }
   const storage = storageFor(pairing.spaceId)
-  configureIdSuffix(randomIdSuffix)
+  const suffixOff = suffixOn()
   let space: Space | null = null
   try {
     space = await Space.open(pairing.spaceId, storage, log)
@@ -92,7 +109,7 @@ export async function startSync(
             conn.stop()
             log(`could not save the sync state: ${reasonOf(e)}`)
           } finally {
-            configureIdSuffix(null)
+            suffixOff()
           }
         })()
         return stopped
@@ -111,7 +128,7 @@ export async function startSync(
       },
     }
   } catch (e) {
-    configureIdSuffix(null)
+    suffixOff()
     if (space) await space.close().catch(() => {})
     await logIssue(inner, 'sync', `could not start syncing: ${reasonOf(e)}`)
     return null

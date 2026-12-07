@@ -4,7 +4,7 @@ import type { ColumnOrder } from '../model/board'
 import { localDate } from '../model/dates'
 import { promoteScheduled } from '../model/schedule'
 import type { FileStore } from '../storage/fileStore'
-import { ensureFolder, loadFlow, moveToDeleted, reloadPaths, saveFlow } from '../storage/flowRepo'
+import { ensureFolder, loadFlow, logIssue, moveToDeleted, reloadPaths, saveFlow } from '../storage/flowRepo'
 import { deleteProject } from '../model/projects'
 import { dedupeCalendarIds } from '../model/calendar'
 import type { Settings } from './settings'
@@ -56,7 +56,11 @@ export function useFlow(store: FileStore, settings: Settings, now: () => Date = 
     // A new store (sync switched it): the data read from the previous one must never be saved here.
     dataRef.current = null
     texts.current = new Map()
-    pending.current.clear()
+    if (pending.current.size > 0) {
+      // Changes the previous store never saved (a failed or still queued write) are dropped: say which files, never their content.
+      void logIssue(store, 'sync', `not saved before the store switch: ${[...pending.current].sort().join(', ')}`)
+      pending.current.clear()
+    }
     ;(async () => {
       await ensureFolder(store)
       const read = new Map<string, string>()
