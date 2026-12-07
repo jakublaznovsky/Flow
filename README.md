@@ -101,6 +101,64 @@ projects with goals and open tasks, and your general notes (cut to 2,000 charact
 kept in Flow's own settings on this computer and is never written into your Flow folder. Without
 a key you can still press **Copy AI review** and paste the text into any AI yourself.
 
+## Sync between devices
+
+Flow can keep the same plans on your computers. It is off until you turn it on, and it needs no
+account: a **pairing code** links your devices.
+
+1. On the first device, open **Settings → Sync** and press **Start syncing**. **Show code** shows
+   the pairing code as text (with **Copy**) and as a QR code.
+2. On the other device, press **Join with a code**, paste the code and press **Join**. If that
+   device's Flow folder already has plans, Flow asks first and moves its files into
+   `before-sync-<date>/` inside the folder (kept, never loaded or synced); the device then gets
+   the synced plans.
+3. **New code** makes a fresh code; the old one stops working on every device, so join again with
+   the new code on your other devices. **Stop syncing on this device** keeps every file as it is.
+
+One quiet line shows the state: Synced, Syncing…, "Offline — changes will sync later", Not
+syncing, or "Not syncing — update Flow" (another device runs a newer Flow; update this one).
+Problems never pop up; they go to `flow-issues.log`.
+
+**What syncs:** projects, the Parking lot, day files, Calendar items, weekly reviews and notes.
+Not synced: `flow-issues.log`, `deleted/`, the folder's `README.md` and `before-sync-…` folders.
+Your files stay in your Flow folder as before; the pairing code is kept in Flow's own settings on
+each device, never in the folder.
+
+**Where the data goes:** a copy of the synced files is stored on the Flow sync server (Cloudflare)
+so a device that was offline can catch up. Anyone with your pairing code can read and change it,
+so keep the code private; it is not end-to-end encrypted. The privacy policy is at the sync
+server's `/privacy` page ([docs/privacy-policy.md](docs/privacy-policy.md)).
+
+Good to know:
+- Changes are sent about a second after Flow saves them; edits made offline sync when the device
+  is back online. Edits on two devices to the same file are merged.
+- An edit beats a delete: a project deleted on one device while another edits it comes back.
+  A deleted project is copied to `deleted/` on every computer that had it.
+- A file you delete outside Flow (in a file manager) comes back from the other devices; delete
+  things inside Flow instead.
+- Removing an entry from a list (for example a planned task in a day file) while another device
+  edits that entry loses that edit. Extra fields you added to a file's header by hand are kept,
+  but may be put in A–Z order once.
+- If syncing takes longer than 20 seconds to start, Flow works on the folder without syncing until
+  the next start.
+
+### Setting up the sync server (for the maintainer)
+
+The released app shows the Sync section only when it was built with a sync server address.
+
+1. Create a free Cloudflare account. Make an API token with the "Edit Cloudflare Workers"
+   template and note your account ID (Workers & Pages overview).
+2. In the GitHub repository, **Settings → Secrets and variables → Actions**: add the secrets
+   `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+3. Fill in the contact line at the end of `docs/privacy-policy.md` (it is served at `/privacy`).
+4. Run the **Deploy sync server** workflow (Actions tab; it also runs on every push to `main`
+   that changes `server/`). Without the two secrets it is skipped with a notice.
+5. Add the repository variable `SYNC_URL` with the server's address from the deploy log (for
+   example `https://flow-sync.<your-subdomain>.workers.dev`), then make a release as below.
+
+To run the server on your own computer: `cd server && npm install && npx wrangler dev --local`
+(http://localhost:8787, which `npm run dev` uses).
+
 ## Settings
 
 - **Board columns:** tick the columns you want on the board (Parking lot, To do, Today, Tomorrow,
@@ -110,7 +168,8 @@ a key you can still press **Copy AI review** and paste the text into any AI your
   your Flow folder.
 - **Calendar:** tick **Show week number** to see "Week 50" after the title in Day and Week, and a
   narrow column of week numbers (ISO 8601) in Month. Kept on this computer only.
-- At the bottom, a quiet line shows which version of Flow you have (for example "Flow 0.4.0").
+- At the bottom, a quiet line shows which version of Flow you have (for example "Flow 0.5.0").
+- **Sync:** start, join or stop syncing with your other devices (see above).
 - **Quick capture:** in the desktop app, Settings shows whether Ctrl+Shift+Space is working. If
   another app already uses that shortcut, it says so there (details in `flow-issues.log`).
 
@@ -124,9 +183,10 @@ a key you can still press **Copy AI review** and paste the text into any AI your
 To update, install the newer `.exe` over the old one. Your tasks stay in your Flow folder.
 
 **Making a new release (for the maintainer):** bump `version` in `package.json`,
-`src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`, commit, then push a tag such as `v0.2.0`
+`package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock`, commit, then push a tag such as `v0.2.0`
 (`git tag v0.2.0 && git push origin v0.2.0`). The GitHub Actions workflow
-`.github/workflows/release.yml` builds the installer and attaches it to the release.
+`.github/workflows/release.yml` builds the installer and attaches it to the release (with the
+sync server address from the `SYNC_URL` variable, if set).
 
 ## Run it from source
 
@@ -161,7 +221,8 @@ lost on reload), run `npm run dev` and open http://localhost:1420.
 
 Automated tests cover the logic, and a browser smoke test (`node scripts/smoke.mjs`, with
 `npm run dev` running; it also refreshes the screenshots) covers drag and drop and the main
-views, but these only work in the real desktop app:
+views; `node scripts/smoke-sync.mjs` (with `npm run dev` and the local sync server running)
+checks two devices syncing. These only work in the real desktop app:
 
 - **Quick capture window:** press Ctrl+Shift+Space (Cmd+Shift+Space on Mac) from any app. A
   small window should appear; type a thought, press Enter, and it should land in the Parking
@@ -188,9 +249,10 @@ Flow/
   calendar/YYYY-Www.md your own Calendar items (swim, dentist…), one file per week
   deleted/           deleted projects (move a file back to projects/ to restore it)
   flow-issues.log    files Flow could not read (Flow never overwrites them)
+  before-sync-YYYY-MM-DD/  your files from before joining a sync (never loaded)
 ```
 
-Dates are YYYY-MM-DD in local time. Your Claude key is not in this folder.
+Dates are YYYY-MM-DD in local time. Your Claude key and sync pairing code are not in this folder.
 
 ## Ask an AI about your week
 

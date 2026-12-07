@@ -11,6 +11,7 @@ import { MemoryFileStore, type FileStore } from './storage/fileStore'
 import { MemorySettings } from './ui/settings'
 import { MemoryDocStorage, type DocStorage } from './sync/storage'
 import { registerShortcut, type ShortcutStatus } from './shortcut'
+import { syncUrl } from './syncUrl'
 import { closeSync, type SyncSetup } from './ui/useSync'
 
 // Browser dev: in-memory store seeded with example data, relative to today's local date.
@@ -99,7 +100,7 @@ function seedFiles(today: string): Record<string, string> {
 const store = new MemoryFileStore(seedFiles(localDate()))
 
 // The sync server, baked in at build time (CI sets VITE_SYNC_URL); dev talks to `wrangler dev`.
-const SYNC_URL = import.meta.env.VITE_SYNC_URL || (import.meta.env.DEV ? 'http://localhost:8787' : '')
+const SYNC_URL = syncUrl(import.meta.env)
 /** Sync for the app, or undefined when this build has no server. The sync code (and Automerge) loads only when used. */
 const syncSetup = (storageFor: (spaceId: string) => DocStorage): SyncSetup | undefined =>
   SYNC_URL ? { load: () => import('./sync/load').then((m) => m.loadSync()), storageFor, baseUrl: SYNC_URL } : undefined

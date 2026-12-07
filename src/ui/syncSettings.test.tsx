@@ -97,6 +97,17 @@ afterEach(async () => {
 })
 
 describe('Settings → Sync (off)', () => {
+  it('a build without a sync server (no sync passed) shows no Sync section at all', async () => {
+    render(<App store={new MemoryFileStore(seed())} settings={new MemorySettings()} now={() => NOW} />)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Settings' }))
+    const region = await screen.findByRole('region', { name: 'Settings' })
+    expect(within(region).getByText(/^Flow \d+\.\d+\.\d+$/)).toBeInTheDocument()
+    expect(within(region).queryByRole('heading', { name: 'Sync' })).toBeNull()
+    expect(region.querySelector('.settings-sync')).toBeNull()
+    expect(within(region).queryByRole('button', { name: 'Start syncing' })).toBeNull()
+  })
+
   it('shows the off state; sync code is not loaded until asked', async () => {
     const { user, loads } = setup()
     const s = await openSettings(user)

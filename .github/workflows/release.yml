@@ -34,6 +34,8 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The sync server's URL (repository variable SYNC_URL); unset → the app has no Sync section.
+          VITE_SYNC_URL: ${{ vars.SYNC_URL }}
         with:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: 'Flow v__VERSION__'
