@@ -130,3 +130,34 @@ describe('useFlow calendar ids after a reload in flight', () => {
     expect(d.calendar['2026-W47'].items[0].id).not.toBe('c1')
   })
 })
+
+describe('useFlow store switch', () => {
+  it('logs the paths of changes not yet saved when the store is switched (once, paths only)', async () => {
+    const a = new MemoryFileStore(seed())
+    const b = new MemoryFileStore(seed())
+    const settings = new MemorySettings()
+    const hook = renderHook(({ s }) => useFlow(s, settings, () => NOW), { initialProps: { s: a } })
+    await waitFor(() => expect(hook.result.current.data).not.toBeNull())
+    a.write = async () => { throw new Error('locked') }
+    act(() => hook.result.current.apply((d) => addTask(d, 'a', 'Secret plan', 'todo', T)))
+    await waitFor(() => expect(a.files['flow-issues.log']).toContain('locked'))
+    hook.rerender({ s: b })
+    await waitFor(() => expect(b.files['flow-issues.log'] ?? '').toContain('projects/a.md'))
+    const lines = b.files['flow-issues.log'].split('\n').filter(Boolean)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatch(/  sync  /)
+    expect(lines[0]).not.toContain('Secret plan')
+  })
+
+  it('logs nothing on a switch with nothing pending', async () => {
+    const a = new MemoryFileStore(seed())
+    const b = new MemoryFileStore(seed())
+    const settings = new MemorySettings()
+    const hook = renderHook(({ s }) => useFlow(s, settings, () => NOW), { initialProps: { s: a } })
+    await waitFor(() => expect(hook.result.current.data).not.toBeNull())
+    hook.rerender({ s: b })
+    await waitFor(() => expect(hook.result.current.data).not.toBeNull())
+    await new Promise((r) => setTimeout(r, 10))
+    expect(b.files['flow-issues.log']).toBeUndefined()
+  })
+})

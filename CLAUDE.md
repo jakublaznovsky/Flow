@@ -23,6 +23,10 @@ Data is Markdown files with YAML frontmatter in a user-chosen folder. See
   day number → Day, time kept); Settings "Show week number" → `Week NN` / Month column; a strip
   card held 0.8 s at `.week-board`'s right edge → next week, dropped on its Monday.
   `FLOW_NOW=2026-12-10T10:00` pins the page clock to run the weekday-dependent steps.
+- Sync server (v0.5.0): `cd server && npx vitest run` (Workers pool tests); `cd server && npx wrangler dev
+  --local` serves it on 8787 (browser dev's default sync URL). `node scripts/smoke-sync.mjs` (needs both
+  dev servers) drives two browser contexts: Start → code → Join (move-aside dialog) → Parking lot item
+  A → B, step tick B → A, B offline (`setOffline` + its routed sockets closed) with edits on both → both.
 
 ## Structure
 
@@ -57,6 +61,14 @@ Data is Markdown files with YAML frontmatter in a user-chosen folder. See
   'calendar view', renders nothing). v0.4.0: `MonthView` (6×7 cells, `monthLimit`/cell fit),
   `offscreen` (`hiddenBlocks`, `OffscreenHints`), `edgePage` (`edgeSide`, `useEdgePaging`),
   `useStoredChoice` (string local settings: `calendarView`).
+- `src/sync/` (v0.5.0, lazy chunk with Automerge; `load.ts` is the app's only door): `twin` (file ↔
+  document, deterministic genesis per `spaceId + path`, minimal diff), `paths` (synced paths, strict
+  parse per path), `space` (documents + index, `DocStorage`, peers), `protocol` (frames shared with the
+  server), `connection` (WebSocket, status, back-off), `pairing` (`flow1.<spaceId>.<secret>` codes),
+  `syncedFileStore` (FileStore over the folder + space), `tauriDocStorage` (app data dir),
+  `start` (`startSync`/`beginSync`/`joinPlan`/`joinSync`). `src/ui/useSync.ts` (`StoreSwitch`, session
+  lifecycle), `SyncSettings`, `src/syncUrl.ts`. `server/`: Cloudflare Worker (`index.ts` routes,
+  `/privacy` from `docs/privacy-policy.md`) + one SQLite Durable Object per space (`spaceObject.ts`).
 - `src/shortcut.ts` idempotent global-shortcut registration (injected plugin functions).
 - `tauri-plugin-persisted-scope` (lib.rs, after fs) persists folder access granted via the folder
   picker, so a Flow folder outside `$HOME` (e.g. on D:) is reopened after a restart without asking.
@@ -221,3 +233,47 @@ Data is Markdown files with YAML frontmatter in a user-chosen folder. See
 - `doneBarOpen` and `weekTrayOpen` (booleans, default true) in local app settings remember whether
   the Done bar and the Calendar's Unscheduled drawer (full width, above the days/month) are open.
 - Browser seed data in `src/main.tsx` is generated relative to today's local date.
+- Sync (v0.5.0, spec `docs/superpowers/specs/2026-12-06-sync-design.md`, §13 overrides): synced paths
+  are exactly `projects/*.md`, `inbox.md`, `days/*.md`, `calendar/*.md`, `reviews/*.md`, `notes.md`;
+  never `flow-issues.log`, `deleted/**`, `README.md`, `before-sync-*/**` (never loaded either). A project
+  file name has no `/`, `\`, `:`, control character or leading `.` (`PROJECT_RE`; remote docs with
+  other paths are ignored); `TauriFileStore` `join` refuses `..`/`.`/empty segments, `\`, `:`. Each file
+  is an Automerge twin from a deterministic genesis, so one path made offline on two devices merges;
+  id-less lists (`planned`, `done`, `focus`) merge as inserts. Never write text that fails the strict
+  parser, never overwrite/delete a local file that fails to parse; a merged doc that no longer parses
+  stays frozen (logged once) until the next valid local save. Problems → issue log (`sync` or the path).
+  `syncCode` (local settings) and documents (app data dir) never live in the Flow folder. Ids while
+  syncing: `t<n>-xxxx`/`i…`/`c…` (4 base36; numbering continues past both); the suffix is on while any
+  session runs (refcount). Index `schema: 1`; a newer schema stops syncing ("Not syncing — update
+  Flow"). Secret ≥ 128 bits, server keeps only its SHA-256, sent in the first WebSocket frame (never
+  a URL). Local changes are sent ~1 s after save; docs > 5 MB are refused and logged. Status texts
+  only: `Synced`, `Syncing…`, `Offline — changes will sync later`, `Not syncing`, `Not syncing —
+  update Flow`. Settings → Sync: off = Start syncing / Join with a code; on = status, Show code (text,
+  Copy, QR), New code (old code dies everywhere), Stop syncing on this device (files and documents
+  kept; rejoining merges). Join of a new space over a folder with data = the only other dialog
+  (alertdialog naming `before-sync-<date>[-n]/`, focus on Cancel): files copied there, verified, then
+  removed; rejoining a held space just merges. Edit beats delete (the file comes back); a project
+  deleted remotely is copied to `deleted/` on every desktop. Accepted v1 limits: a file deleted
+  outside Flow comes back; a list delete/move racing an edit loses the edit; unknown keys reorder A–Z
+  once; §13.5 repair replaces the other side's frontmatter edits; after a crash between a twin save and
+  the disk-record save, some list entries or note lines can appear twice (duplication, never loss).
+  `saveFlow` with `texts` passes base `''` for a path the data never read (created from nothing: the
+  diff only adds). An external edit's merged write-back is reported (useFlow reloads). Startup: the
+  code loads lazily only with a `syncCode`; after 20 s Flow uses the folder unsynced (one log line)
+  while `StoreSwitch.record` notes each saved path's first base (removed: null); a session that
+  starts later is adopted (hold, drain, `SyncedFileStore.adopt` diffs those saves from their bases,
+  then reconciles; new view → useFlow reloads; Settings shows its state). The folder's path is kept
+  in the space's DocStorage (`folder`; main.tsx passes it, browser dev not): a first start records
+  it; another path → the folder's synced files go to `before-sync-<date>[-n]/` (copy, verify,
+  remove; no dialog), the twins are written, one log line. "Not syncing" (denied) also offers Join
+  with a code; a code for the running or a held space rejoins (merge, nothing moved). New code
+  stops the connection before the request (no reconnect with the old secret; a failure reconnects).
+  Server `denied: schema` = the server is older (status `outdated`, log says so). Store switches
+  happen in process (`StoreSwitch`): ops wait, `useFlow` reloads and replays queued changes; unsaved
+  paths dropped by the switch are logged (paths only); views retired by a join-with-move never write
+  ("not saved: the folder was moved aside to join"). Sync URL =
+  `VITE_SYNC_URL` at build time (release.yml ← repo variable `SYNC_URL`), dev → `http://localhost:8787`;
+  no URL, or one that is not https, in a production build = no Sync section (`vite build` warns for
+  non-https). `deploy-sync.yml` (dispatch / `server/**`, `src/sync/protocol.ts`,
+  `docs/privacy-policy.md` on main) deploys with `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`,
+  skipped with a notice without them.

@@ -4,7 +4,7 @@ import type { ColumnOrder } from '../model/board'
 import { localDate } from '../model/dates'
 import { promoteScheduled } from '../model/schedule'
 import type { FileStore } from '../storage/fileStore'
-import { ensureFolder, loadFlow, moveToDeleted, reloadPaths, saveFlow } from '../storage/flowRepo'
+import { ensureFolder, loadFlow, logIssue, moveToDeleted, reloadPaths, saveFlow } from '../storage/flowRepo'
 import { deleteProject } from '../model/projects'
 import { dedupeCalendarIds } from '../model/calendar'
 import type { Settings } from './settings'
@@ -37,6 +37,13 @@ export function useFlow(store: FileStore, settings: Settings, now: () => Date = 
   const pending = useRef(new Set<string>())
   // All saves run one after another so two writes to the same file never overlap.
   const saving = useRef<Promise<void>>(Promise.resolve())
+  // The text each file had when its data came from the folder (or was last written): the `base` of
+  // its next save, so a store that merges (sync) keeps changes the data has not seen yet.
+  const texts = useRef(new Map<string, string>())
+  // Changes made while there is no data for the current store (before its first load, or after the
+  // store was switched and before it has loaded): replayed in order on the loaded data.
+  const queued = useRef<((d: FlowData) => Change)[]>([])
+  const applyRef = useRef<(fn: (d: FlowData) => Change) => void>(() => {})
   const [data, setData] = useState<FlowData | null>(null)
   const [today, setToday] = useState<ISODate>(todayRef.current)
   const [filter, setFilter] = useState<string | null>(null)
@@ -46,27 +53,45 @@ export function useFlow(store: FileStore, settings: Settings, now: () => Date = 
   useEffect(() => {
     let cancelled = false
     let unwatch: (() => void) | undefined
+    // A new store (sync switched it): the data read from the previous one must never be saved here.
+    dataRef.current = null
+    texts.current = new Map()
+    if (pending.current.size > 0) {
+      // Changes the previous store never saved (a failed or still queued write) are dropped: say which files, never their content.
+      void logIssue(store, 'sync', `not saved before the store switch: ${[...pending.current].sort().join(', ')}`)
+      pending.current.clear()
+    }
     ;(async () => {
       await ensureFolder(store)
-      const loaded = await loadFlow(store, todayRef.current)
+      const read = new Map<string, string>()
+      const loaded = await loadFlow(store, todayRef.current, read)
       const savedOrder = await settings.get<ColumnOrder>('columnOrder')
       const savedLast = await settings.get<string>('lastProject')
       if (cancelled) return
+      texts.current = read
       dataRef.current = loaded
       setData(loaded)
       if (savedOrder) setOrderState(savedOrder)
       if (savedLast) setLastProject(savedLast)
+      for (const fn of queued.current.splice(0)) applyRef.current(fn)
       const un = await store.watch((paths) => {
         const cur = dataRef.current
         if (!cur) return
         const start = applyCount.current
-        void reloadPaths(store, cur, paths, todayRef.current).then((next) => {
+        const read = new Map<string, string>()
+        void reloadPaths(store, cur, paths, todayRef.current, read).then((next) => {
           if (cancelled) return
           // Keep local changes made while the reload was in flight: merge only the
           // reloaded paths, skipping those a local apply touched since (they are newer).
           const dirty = new Set(applyLog.current.filter((e) => e.n > start).flatMap((e) => e.paths))
           let merged = dataRef.current ?? next
-          for (const path of paths) if (!dirty.has(path)) merged = mergePath(merged, next, path)
+          for (const path of paths) {
+            if (dirty.has(path)) continue
+            merged = mergePath(merged, next, path)
+            const text = read.get(path)
+            if (text === undefined) texts.current.delete(path)
+            else texts.current.set(path, text)
+          }
           // Items added locally while the reload was in flight may share an id with a reloaded
           // week: the reloaded weeks' items yield (in memory only).
           const reloadedWeeks = paths.filter((p) => !dirty.has(p)).map((p) => /^calendar\/(.+)\.md$/.exec(p)?.[1]).filter((w): w is string => w !== undefined)
@@ -105,7 +130,10 @@ export function useFlow(store: FileStore, settings: Settings, now: () => Date = 
 
   const apply = useCallback((fn: (d: FlowData) => Change) => {
     const cur = dataRef.current
-    if (!cur) return
+    if (!cur) {
+      queued.current.push(fn)
+      return
+    }
     const change = fn(cur)
     if (change.changed.length === 0) return
     applyLog.current.push({ n: ++applyCount.current, paths: change.changed })
@@ -118,10 +146,11 @@ export function useFlow(store: FileStore, settings: Settings, now: () => Date = 
       if (!latest || pending.current.size === 0) return
       const paths = [...pending.current]
       pending.current.clear()
-      const failed = await saveFlow(store, latest, paths).catch(() => paths)
+      const failed = await saveFlow(store, latest, paths, texts.current).catch(() => paths)
       for (const path of failed) pending.current.add(path)
     })
   }, [store])
+  applyRef.current = apply
 
   /**
    * Delete a project: after earlier saves, its file moves to deleted/ (copy, then remove); only
@@ -137,6 +166,7 @@ export function useFlow(store: FileStore, settings: Settings, now: () => Date = 
       const latest = dataRef.current!
       const next = deleteProject(latest, slug).data
       pending.current.delete(path)
+      texts.current.delete(path)
       applyLog.current.push({ n: ++applyCount.current, paths: [path] })
       if (applyLog.current.length > 50) applyLog.current.shift()
       dataRef.current = next

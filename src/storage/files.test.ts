@@ -408,3 +408,20 @@ Notes
     expect(() => parseCalendarWeek('2026-W46', `---\n${line}\n---\n`)).toThrow()
   })
 })
+
+describe('suffixed ids', () => {
+  it('keep ids and round-trip byte-identical', () => {
+    const proj = '---\ntitle: P\nstatus: active\ncolor: "#4f8cff"\ncreated: 2026-11-03\ntasks:\n  - id: t7-k3f9\n    title: A\n    status: todo\n    created: 2026-11-03\n---\n'
+    const p = parseProject('p', proj, today)
+    expect(p.tasks[0].id).toBe('t7-k3f9')
+    expect(serializeProject(p)).toBe(proj)
+    const inbox = '---\nitems:\n  - id: i2-0a9b\n    text: X\n    created: 2026-11-03\n---\n'
+    const i = parseInbox(inbox, today)
+    expect(i.items[0].id).toBe('i2-0a9b')
+    expect(serializeInbox(i)).toBe(inbox)
+    const cal = '---\nweek: "2026-W46"\nitems:\n  - id: c3-xx11\n    title: S\n    date: 2026-11-12\n    time: "18:00-19:30"\n---\n'
+    const w = parseCalendarWeek('2026-W46', cal)
+    expect(w.items[0].id).toBe('c3-xx11')
+    expect(serializeCalendarWeek(w)).toBe(cal)
+  })
+})

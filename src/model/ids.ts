@@ -21,14 +21,27 @@ export function uniqueSlug(title: string, taken: Iterable<string>): string {
   return `${base}-${n}`
 }
 
+let suffixMaker: (() => string) | null = null
+
+/** Make new ids carry a random suffix (`t8-k3f9`) so two devices never mint the same id; `null` = plain ids. */
+export function configureIdSuffix(make: (() => string) | null): void {
+  suffixMaker = make
+}
+
+/** 4 random chars of [0-9a-z]. */
+export function randomIdSuffix(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(4))
+  return Array.from(bytes, (b) => '0123456789abcdefghijklmnopqrstuvwxyz'[b % 36]).join('')
+}
+
 function nextNumericId(prefix: string, items: { id: string }[]): string {
-  const pattern = new RegExp(`^${prefix}(\\d+)$`)
+  const pattern = new RegExp(`^${prefix}(\\d+)(?:-[0-9a-z]{4})?$`)
   let max = 0
   for (const { id } of items) {
     const m = pattern.exec(id)
     if (m) max = Math.max(max, Number(m[1]))
   }
-  return `${prefix}${max + 1}`
+  return `${prefix}${max + 1}${suffixMaker ? `-${suffixMaker()}` : ''}`
 }
 
 export function nextTaskId(tasks: { id: string }[]): string {

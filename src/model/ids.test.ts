@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest'
-import { slugify, uniqueSlug, nextTaskId, nextTaskIdFor, nextInboxId, nextInboxIdFor, PROJECT_COLORS, pickColor } from './ids'
+import { describe, it, expect, afterEach } from 'vitest'
+import { slugify, uniqueSlug, nextTaskId, nextTaskIdFor, nextInboxId, nextInboxIdFor, nextCalendarItemId, configureIdSuffix, randomIdSuffix, PROJECT_COLORS, pickColor } from './ids'
 import { emptyFlow } from './types'
 
 describe('slugify', () => {
@@ -78,6 +78,36 @@ describe('project colors', () => {
     expect(pickColor(0)).toBe(PROJECT_COLORS[0])
     expect(pickColor(8)).toBe(PROJECT_COLORS[0])
     expect(pickColor(9)).toBe(PROJECT_COLORS[1])
+  })
+})
+
+describe('collision-free id suffix', () => {
+  afterEach(() => configureIdSuffix(null))
+
+  it('randomIdSuffix is 4 chars of [0-9a-z]', () => {
+    for (let i = 0; i < 50; i++) expect(randomIdSuffix()).toMatch(/^[0-9a-z]{4}$/)
+  })
+  it('unconfigured ids stay plain and ignore suffixed ones when counting', () => {
+    expect(nextTaskId([{ id: 't3' }, { id: 't7-k3f9' }])).toBe('t8')
+  })
+  it('configured ids carry the suffix', () => {
+    configureIdSuffix(() => 'ab12')
+    expect(nextTaskId([{ id: 't3' }, { id: 't7-k3f9' }])).toBe('t8-ab12')
+    expect(nextInboxId([{ id: 'i2-0a9b' }])).toBe('i3-ab12')
+    expect(nextCalendarItemId([{ id: 'c3-xx11' }])).toBe('c4-ab12')
+  })
+  it('nextTaskIdFor counts suffixed refs in day lists', () => {
+    configureIdSuffix(() => 'ab12')
+    const d = emptyFlow()
+    d.days['2026-11-04'] = { date: '2026-11-04', planned: ['p/t9-zz00'], done: [{ ref: 'p/t2', title: 'x', project: 'P', extra: {} }], focus: [], body: '', extra: {} } as never
+    expect(nextTaskIdFor(d, 'p')).toBe('t10-ab12')
+  })
+  it('nextInboxIdFor counts suffixed loose done refs', () => {
+    configureIdSuffix(() => 'ab12')
+    const d = emptyFlow()
+    d.days['2026-11-04'] = { date: '2026-11-04', planned: [], focus: [], body: '', extra: {},
+      done: [{ ref: 'inbox/i7-zz00', title: 'gym', project: '', extra: {} }] }
+    expect(nextInboxIdFor(d)).toBe('i8-ab12')
   })
 })
 
