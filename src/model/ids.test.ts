@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { slugify, uniqueSlug, nextTaskId, nextTaskIdFor, nextInboxId, PROJECT_COLORS, pickColor } from './ids'
+import { slugify, uniqueSlug, nextTaskId, nextTaskIdFor, nextInboxId, nextInboxIdFor, PROJECT_COLORS, pickColor } from './ids'
 import { emptyFlow } from './types'
 
 describe('slugify', () => {
@@ -52,6 +52,14 @@ describe('nextTaskIdFor', () => {
     expect(nextTaskIdFor(d, 'b')).toBe('t10')
     expect(nextTaskIdFor(d, 'none')).toBe('t1')
   })
+  it('ignores project-less done entries (inbox/<id>), even for a project slugged "inbox"', () => {
+    const d = emptyFlow()
+    d.projects.inbox = { slug: 'inbox', title: 'Inbox', status: 'active', color: '#000', created: '2026-11-01',
+      tasks: [{ id: 't1', title: 'x', status: 'todo', created: '2026-11-01', extra: {} }], body: '', extra: {} }
+    d.days['2026-11-02'] = { date: '2026-11-02', planned: [], focus: [], body: '', extra: {},
+      done: [{ ref: 'inbox/t9', title: 'gym', project: '', extra: {} }] }
+    expect(nextTaskIdFor(d, 'inbox')).toBe('t2')
+  })
 })
 
 describe('nextInboxId', () => {
@@ -70,5 +78,16 @@ describe('project colors', () => {
     expect(pickColor(0)).toBe(PROJECT_COLORS[0])
     expect(pickColor(8)).toBe(PROJECT_COLORS[0])
     expect(pickColor(9)).toBe(PROJECT_COLORS[1])
+  })
+})
+
+describe('nextInboxIdFor', () => {
+  it('counts inbox/iN refs in every day\'s done list, so a done item\'s id is never reused', () => {
+    const d = emptyFlow()
+    d.inbox.items = [{ id: 'i2', text: 'a', created: '2026-11-01', extra: {} }]
+    expect(nextInboxIdFor(d)).toBe('i3')
+    d.days['2026-11-01'] = { date: '2026-11-01', planned: ['inbox/i9'], focus: [], body: '', extra: {},
+      done: [{ ref: 'inbox/i5', title: 'gym', project: '', extra: {} }, { ref: 'inbox/t8', title: 'p', project: 'Inbox', extra: {} }] }
+    expect(nextInboxIdFor(d)).toBe('i6')
   })
 })

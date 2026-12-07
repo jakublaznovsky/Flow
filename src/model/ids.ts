@@ -1,4 +1,4 @@
-import type { FlowData } from './types'
+import { isLooseDone, type FlowData } from './types'
 
 /** URL-safe slug: diacritics stripped, lowercase, non-alphanumerics collapsed to '-'. */
 export function slugify(title: string): string {
@@ -43,7 +43,8 @@ export function nextTaskIdFor(d: FlowData, slug: string): string {
   const used: { id: string }[] = [...(d.projects[slug]?.tasks ?? [])]
   const prefix = `${slug}/`
   for (const day of Object.values(d.days)) {
-    for (const ref of [...day.planned, ...day.done.map((e) => e.ref)]) {
+    // Project-less done entries (`inbox/<id>`) are never a project's task ids.
+    for (const ref of [...day.planned, ...day.done.filter((e) => !isLooseDone(e)).map((e) => e.ref)]) {
       if (ref.startsWith(prefix)) used.push({ id: ref.slice(prefix.length) })
     }
   }
@@ -52,6 +53,18 @@ export function nextTaskIdFor(d: FlowData, slug: string): string {
 
 export function nextInboxId(items: { id: string }[]): string {
   return nextNumericId('i', items)
+}
+
+/**
+ * Next Parking lot item id, past every id it has ever used: current items plus any `inbox/iN`
+ * ref in the days' done lists (items done without a project), so a done item's id is never reused.
+ */
+export function nextInboxIdFor(d: FlowData): string {
+  const used: { id: string }[] = [...d.inbox.items]
+  for (const day of Object.values(d.days)) {
+    for (const e of day.done) if (isLooseDone(e)) used.push({ id: e.ref.slice('inbox/'.length) })
+  }
+  return nextInboxId(used)
 }
 
 /** Next week-only calendar item id (`c1`, `c2`, …) past the given ones. */

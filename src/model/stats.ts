@@ -1,4 +1,4 @@
-import type { DoneEntry, FlowData, ISODate } from './types'
+import { isLooseDone, type DoneEntry, type FlowData, type ISODate } from './types'
 import { addDays, weekStart } from './dates'
 
 /** The 7 dates Monday..Sunday of the week containing today. */
@@ -43,7 +43,8 @@ export function projectProgress(
   const tasks = d.projects[slug]?.tasks ?? []
   let doneLast7 = 0
   for (let i = 0; i < 7; i++) {
-    doneLast7 += doneOn(d, addDays(today, -i)).filter((e) => e.ref.startsWith(`${slug}/`)).length
+    doneLast7 += doneOn(d, addDays(today, -i))
+      .filter((e) => !isLooseDone(e) && e.ref.startsWith(`${slug}/`)).length
   }
   return { done: tasks.filter((t) => t.status === 'done').length, total: tasks.length, doneLast7 }
 }

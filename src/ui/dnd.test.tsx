@@ -2,7 +2,9 @@ import { act, render, renderHook, screen, waitFor, within } from '@testing-libra
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { MemoryFileStore } from '../storage/fileStore'
-import { handleDrop, usePromotion } from './Board'
+import { addInboxItem, deleteInboxItem } from '../model/inbox'
+import { handleDrop, usePromotion, type DropContext } from './Board'
+import BoardView from './BoardView'
 import { MemorySettings } from './settings'
 import Sidebar from './Sidebar'
 import { useFlow } from './useFlow'
@@ -293,6 +295,76 @@ describe('handleDrop', () => {
     expect(Object.keys(hook.result.current.flow.data!.projects)).toEqual(['flow-app', 'learn-spanish'])
   })
 
+  it('deleting the pending item from the Parking lot closes the picker', async () => {
+    const { store, hook, view, Picker } = await dropInbox('done')
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
+    act(() => hook.result.current.flow.apply((d) => deleteInboxItem(d, 'i1')))
+    await waitFor(() => expect(store.files['inbox.md']).not.toContain('Look into podcasts'))
+    view.rerender(<Picker />)
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(hook.result.current.promotion.label).toBeNull()
+    // A later item with the same id never reopens it.
+    act(() => hook.result.current.flow.apply((d) => addInboxItem(d, 'Fresh idea', '2026-11-03')))
+    view.rerender(<Picker />)
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+  })
+
+  it('a pointer-down outside the picker closes it with no change', async () => {
+    const { store, hook, view, Picker, user } = await dropInbox('done')
+    const before = { ...store.files }
+    const outside = document.createElement('button')
+    outside.textContent = 'Elsewhere'
+    document.body.appendChild(outside)
+    await user.click(outside)
+    view.rerender(<Picker />)
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(store.files).toEqual(before)
+    expect(hook.result.current.flow.data!.inbox.items.map((i) => i.id)).toEqual(['i1'])
+    outside.remove()
+  })
+
+  it('Escape closes the picker even when focus is elsewhere, and reaches no other key handler', async () => {
+    const { store, view, Picker, user } = await dropInbox('todo')
+    const before = { ...store.files }
+    const outside = document.createElement('div')
+    outside.tabIndex = 0
+    document.body.appendChild(outside)
+    outside.focus()
+    const seen: string[] = []
+    const spy = (e: KeyboardEvent) => seen.push(e.key)
+    window.addEventListener('keydown', spy)
+    await user.keyboard('{Escape}')
+    window.removeEventListener('keydown', spy)
+    view.rerender(<Picker />)
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(seen).toEqual([])
+    expect(store.files).toEqual(before)
+    outside.remove()
+  })
+
+  it('an outside click keeps the picker open while the new-project name holds text', async () => {
+    const { view, Picker, user } = await dropInbox('today')
+    await user.click(screen.getByRole('option', { name: '+ New project' }))
+    await user.keyboard('Half typed')
+    const outside = document.createElement('button')
+    document.body.appendChild(outside)
+    await user.click(outside)
+    view.rerender(<Picker />)
+    expect(screen.getByRole('textbox', { name: 'New project name' })).toHaveValue('Half typed')
+    outside.remove()
+  })
+
+  it('an outside click closes the picker when the new-project name is empty', async () => {
+    const { view, Picker, user } = await dropInbox('today')
+    await user.click(screen.getByRole('option', { name: '+ New project' }))
+    const outside = document.createElement('button')
+    document.body.appendChild(outside)
+    await user.click(outside)
+    view.rerender(<Picker />)
+    expect(screen.queryByRole('textbox', { name: 'New project name' })).not.toBeInTheDocument()
+    outside.remove()
+  })
+
   it('with no active project the picker opens with only "+ New project"', async () => {
     const files = seed()
     files['projects/flow-app.md'] = files['projects/flow-app.md'].replace('status: active', 'status: paused')
@@ -302,5 +374,81 @@ describe('handleDrop', () => {
     await user.keyboard('{Enter}New one{Enter}')
     await waitFor(() => expect(store.files['projects/new-one.md']).toContain('Look into podcasts'))
     expect(store.files['days/2026-11-03.md']).toContain('new-one/t1')
+  })
+})
+
+describe('Parking lot item done with "No project"', () => {
+  it('the picker offers "No project" after the projects, only for Done; Enter still picks the first project', async () => {
+    for (const to of ['todo', 'today', 'tomorrow'] as const) {
+      const h = await harness()
+      const view = render(<>{h.hook.result.current.promotion.picker}</>)
+      act(() => handleDrop({ cardKey: 'inbox/i1', from: 'inbox', to, index: 0 }, h.ctx()))
+      view.rerender(<>{h.hook.result.current.promotion.picker}</>)
+      expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Flow app', 'Learn Spanish', '+ New project'])
+      view.unmount()
+      h.hook.unmount()
+    }
+    const h = await harness()
+    const view = render(<>{h.hook.result.current.promotion.picker}</>)
+    act(() => handleDrop({ cardKey: 'inbox/i1', from: 'inbox', to: 'done', index: 0 }, h.ctx()))
+    view.rerender(<>{h.hook.result.current.promotion.picker}</>)
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Flow app', 'Learn Spanish', 'No project', '+ New project'])
+    expect(screen.getByRole('option', { name: 'Flow app' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('option', { name: 'No project' })).toHaveAttribute('aria-selected', 'false')
+    await userEvent.setup().keyboard('{Enter}')
+    await waitFor(() => expect(h.store.files['days/2026-11-03.md']).toContain('flow-app/t4'))
+  })
+
+  it('with no active project, "No project" comes first on a Done drop', async () => {
+    const files = seed()
+    files['projects/flow-app.md'] = files['projects/flow-app.md'].replace('status: active', 'status: paused')
+    files['projects/learn-spanish.md'] = files['projects/learn-spanish.md'].replace('status: active', 'status: paused')
+    const h = await harness(files)
+    const view = render(<>{h.hook.result.current.promotion.picker}</>)
+    act(() => handleDrop({ cardKey: 'inbox/i1', from: 'inbox', to: 'done', index: 0 }, h.ctx()))
+    view.rerender(<>{h.hook.result.current.promotion.picker}</>)
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['No project', '+ New project'])
+  })
+
+  it('drop on Done, choose "No project": the item is done today on the Done bar; unticking puts it back', async () => {
+    const store = new MemoryFileStore(seed())
+    const settings = new MemorySettings()
+    let ctx: DropContext | null = null
+    function Harness() {
+      const flow = useFlow(store, settings, () => NOW)
+      const promotion = usePromotion(flow)
+      ctx = { flow, openPicker: promotion.openPicker }
+      if (!flow.data) return null
+      return (
+        <BoardView flow={flow} query="" picker={promotion.picker} pickerLabel={promotion.label ?? undefined}
+          onDrop={(args) => handleDrop(args, ctx!)} createProject={() => ''} addRequest={false} onAddHandled={() => {}} />
+      )
+    }
+    const user = userEvent.setup()
+    render(<Harness />)
+    await screen.findByText('Look into podcasts')
+    const parking = () => within(screen.getByRole('region', { name: 'Parking lot' }))
+    const bar = () => within(screen.getByRole('region', { name: 'Done' }))
+    expect(screen.getByRole('button', { name: 'Done today (0)' })).toBeInTheDocument()
+    act(() => handleDrop({ cardKey: 'inbox/i1', from: 'inbox', to: 'done', index: 0 }, ctx!))
+    await user.click(screen.getByRole('option', { name: 'No project' }))
+    await waitFor(() => expect(store.files['days/2026-11-03.md']).toContain('inbox/i1'))
+    expect(store.files['days/2026-11-03.md']).not.toContain('project')
+    expect(store.files['inbox.md']).not.toContain('Look into podcasts')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(parking().queryByText('Look into podcasts')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Done today (1)' })).toBeInTheDocument()
+    const card = bar().getByText('Look into podcasts').closest('li') as HTMLElement
+    expect(card).toHaveClass('is-compact')
+    expect(within(card).getByText('No project')).toBeInTheDocument()
+    expect(within(card).queryByRole('button', { name: /plan/i })).not.toBeInTheDocument()
+    const box = within(card).getByRole('checkbox', { name: 'Done: Look into podcasts' })
+    expect(box).toBeChecked()
+    await user.click(box)
+    await waitFor(() => expect(store.files['inbox.md']).toContain('Look into podcasts'))
+    expect(store.files['days/2026-11-03.md']).not.toContain('inbox/i1')
+    expect(parking().getByText('Look into podcasts')).toBeInTheDocument()
+    expect(bar().queryByText('Look into podcasts')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Done today (0)' })).toBeInTheDocument()
   })
 })

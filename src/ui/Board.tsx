@@ -1,10 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { boardColumns, searchCards, type Card as CardData, type ColumnId } from '../model/board'
-import { addInboxItem, parkTask, promoteInboxItem } from '../model/inbox'
+import { addInboxItem, completeInboxItem, parkTask, promoteInboxItem } from '../model/inbox'
 import { addDays } from '../model/dates'
 import type { CalendarView } from '../model/period'
 import { scheduleTask } from '../model/schedule'
-import type { Change, FlowData } from '../model/types'
+import { isLooseDone, type Change, type FlowData } from '../model/types'
 import { addDecision, createProject, updateProject } from '../model/projects'
 import { doneOn, projectProgress, weekDates } from '../model/stats'
 import { logFocus } from '../model/focus'
@@ -126,9 +126,14 @@ export function handleDrop(
 
 /** Picker state and the promotion it performs once a project is chosen (or created in the picker). */
 export function usePromotion(flow: ReturnType<typeof useFlow>, query = '') {
-  const [pending, setPending] = useState<{ itemId: string; to: PromoteTo; index: number } | null>(null)
-  const openPicker = (itemId: string, to: PromoteTo, index = Number.MAX_SAFE_INTEGER) =>
-    setPending({ itemId, to, index })
+  const [pending, setPending] = useState<{ itemId: string; text: string; to: PromoteTo; index: number } | null>(null)
+  const openPicker = (itemId: string, to: PromoteTo, index = Number.MAX_SAFE_INTEGER) => {
+    const item = flow.data?.inbox.items.find((i) => i.id === itemId)
+    if (item) setPending({ itemId, text: item.text, to, index })
+  }
+  // The pending item is gone (deleted, or changed by a reload): the picker closes.
+  const live = !!pending && !!flow.data?.inbox.items.some((i) => i.id === pending.itemId && i.text === pending.text)
+  useEffect(() => { if (pending && !live) setPending(null) }, [pending, live])
   /** One apply: optionally create the project (`create` = its title), then promote into it. */
   const promote = (target: { slug: string } | { create: string }) => {
     if (!pending || !flow.data) return
@@ -160,14 +165,21 @@ export function usePromotion(flow: ReturnType<typeof useFlow>, query = '') {
     }
     setPending(null)
   }
+  /** Done drops only: done today without a project (the item leaves the Parking lot). */
+  const completeLoose = () => {
+    if (!pending) return
+    const { itemId } = pending
+    flow.apply((d) => completeInboxItem(d, itemId, flow.today))
+    setPending(null)
+  }
   const projects = flow.data
     ? Object.values(flow.data.projects).filter((p) => p.status === 'active').map((p) => ({ slug: p.slug, title: p.title }))
     : []
-  const picker = pending && (
+  const picker = pending && live && (
     <ProjectPicker projects={projects} onChoose={(slug) => promote({ slug })} onCreate={(title) => promote({ create: title })}
-      onCancel={() => setPending(null)} />
+      onCancel={() => setPending(null)} onNoProject={pending.to === 'done' ? completeLoose : undefined} />
   )
-  const label = pending ? (pending.to === 'done' ? 'Done in which project?' : 'Move to which project?') : null
+  const label = pending && live ? (pending.to === 'done' ? 'Done in which project?' : 'Move to which project?') : null
   return { openPicker, picker, label }
 }
 
@@ -317,7 +329,7 @@ export default function Board({ store, settings, now, onReady, ai, shortcut, dic
   const showHeader = view === 'board' && !!focused
   const showNotes = showHeader && notesOpen
   const doneThisWeek = focused
-    ? weekDates(today).reduce((n, date) => n + doneOn(data, date).filter((e) => e.ref.startsWith(`${focused.slug}/`)).length, 0)
+    ? weekDates(today).reduce((n, date) => n + doneOn(data, date).filter((e) => !isLooseDone(e) && e.ref.startsWith(`${focused.slug}/`)).length, 0)
     : 0
   const openAi = (kind: AiKind) => setAiRun((cur) => ({
     id: (cur?.id ?? 0) + 1, kind, prompt: kind === 'review' ? buildReviewPrompt(data, today) : buildPlanPrompt(data, today),

@@ -1,5 +1,5 @@
-import { INBOX_PATH, dayPath, projectPath, type Change, type FlowData, type ISODate } from './types'
-import { nextInboxId, nextTaskIdFor } from './ids'
+import { INBOX_PATH, dayPath, isLooseDone, projectPath, type Change, type Day, type FlowData, type ISODate } from './types'
+import { nextInboxIdFor, nextTaskIdFor } from './ids'
 import { addTask, deleteTask, findTask, moveTask } from './tasks'
 
 const noChange = (d: FlowData): Change => ({ data: d, changed: [] })
@@ -8,7 +8,7 @@ export function addInboxItem(d: FlowData, text: string, today: ISODate): Change 
   const clean = text.trim()
   if (!clean) return noChange(d)
   const inbox = structuredClone(d.inbox)
-  inbox.items.push({ id: nextInboxId(inbox.items), text: clean, created: today, extra: {} })
+  inbox.items.push({ id: nextInboxIdFor(d), text: clean, created: today, extra: {} })
   return { data: { ...d, inbox }, changed: [INBOX_PATH] }
 }
 
@@ -50,6 +50,53 @@ export function promoteInboxItem(
   return { data: { ...added.data, inbox }, changed: writes }
 }
 
+const dayCopy = (d: FlowData, date: ISODate): Day =>
+  d.days[date] ? structuredClone(d.days[date]) : { date, planned: [], done: [], focus: [], body: '', extra: {} }
+
+/**
+ * Done without a project: the Parking lot item leaves inbox.md and today's day file gets a done
+ * entry `inbox/<id>` with project '' (the item's extra kept). One change; nothing changes when
+ * inbox.md or today's day file failed to parse.
+ */
+export function completeInboxItem(d: FlowData, id: string, today: ISODate): Change {
+  const item = d.inbox.items.find((i) => i.id === id)
+  const writes = [INBOX_PATH, dayPath(today)]
+  if (!item || writes.some((p) => d.skipped.includes(p))) return noChange(d)
+  const inbox = structuredClone(d.inbox)
+  inbox.items = inbox.items.filter((i) => i.id !== id)
+  const day = dayCopy(d, today)
+  // The item's extra rides along, minus keys the entry owns; `created` is kept for a reopen.
+  const { ref: _r, title: _t, project: _p, created: _c, ...extra } = structuredClone(item.extra)
+  day.done.push({ ref: `inbox/${id}`, title: item.text, project: '', extra: { ...extra, created: item.created } })
+  return { data: { ...d, inbox, days: { ...d.days, [today]: day } }, changed: writes }
+}
+
+/**
+ * Untick a project-less done entry of today (`nth` = which of several entries with this ref, a
+ * guard for hand-edited files): its text goes back to the Parking lot as a new item (extra kept,
+ * its original `created` restored, else today) and the entry leaves the day file, in one change;
+ * nothing changes when either file failed to parse.
+ */
+export function reopenLooseDone(d: FlowData, ref: string, today: ISODate, nth = 0): Change {
+  const entries = d.days[today]?.done ?? []
+  const at = entries.map((e, i) => (e.ref === ref && isLooseDone(e) ? i : -1)).filter((i) => i >= 0)[nth]
+  const writes = [INBOX_PATH, dayPath(today)]
+  if (at === undefined || writes.some((p) => d.skipped.includes(p))) return noChange(d)
+  const entry = entries[at]
+  const itemId = nextInboxIdFor(d)
+  const added = addInboxItem(d, entry.title, today)
+  if (added.changed.length === 0) return noChange(d)
+  const item = added.data.inbox.items.find((i) => i.id === itemId)
+  if (item) {
+    const { created, ...extra } = structuredClone(entry.extra)
+    if (typeof created === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(created)) item.created = created
+    item.extra = extra
+  }
+  const day = dayCopy(d, today)
+  day.done.splice(at, 1)
+  return { data: { ...added.data, days: { ...d.days, [today]: day } }, changed: writes }
+}
+
 /**
  * "Park" a task: it leaves its project and becomes a Parking lot item whose text is the title
  * plus any details on one line (`Title — first step: X; steps: a ✓, b; planned: YYYY-MM-DD`).
@@ -67,7 +114,7 @@ export function parkTask(d: FlowData, ref: string, today: ISODate): Change & { i
   if (planned) details.push(`planned: ${planned}`)
   const text = task.title + (details.length > 0 ? ` — ${details.join('; ')}` : '')
   const removed = deleteTask(d, ref)
-  const itemId = nextInboxId(d.inbox.items)
+  const itemId = nextInboxIdFor(d)
   const added = addInboxItem(removed.data, text, today)
   // Unknown task fields travel with the item (preserved on write).
   const item = added.data.inbox.items.find((i) => i.id === itemId)
