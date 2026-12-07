@@ -72,6 +72,22 @@ describe('round trips', () => {
     expect(d.done[0].project).toBe('Flow app')
     expect(parseDay('2026-11-04', serializeDay(d))).toEqual(d)
   })
+  it('day: a written file is written again byte-identical, project key kept', () => {
+    const canon = serializeDay(parseDay('2026-11-04', DAY))
+    expect(canon).toContain('    project: Flow app\n')
+    expect(serializeDay(parseDay('2026-11-04', canon))).toBe(canon)
+  })
+  it('day with a project-less done entry: no project key, round-trips', () => {
+    const canon = serializeDay(parseDay('2026-11-04', DAY))
+    const text = canon.replace('---\nOptional', '  - ref: inbox/i3\n    title: Go to the gym\n    energy: low\n---\nOptional')
+    expect(text).not.toBe(canon)
+    const d = parseDay('2026-11-04', text)
+    expect(d.done[1]).toEqual({ ref: 'inbox/i3', title: 'Go to the gym', project: '', extra: { energy: 'low' } })
+    const out = serializeDay(d)
+    expect(out).toBe(text)
+    expect(out).not.toContain("project: ''")
+    expect(parseDay('2026-11-04', out)).toEqual(d)
+  })
   it('omits optional task fields when undefined', () => {
     const p = parseProject('flow-app', PROJECT, today)
     const out = serializeProject(p)

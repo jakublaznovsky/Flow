@@ -201,7 +201,8 @@ export function parseDay(date: ISODate, text: string): Day {
 }
 
 export function serializeDay(d: Day): string {
-  const done = d.done.map((e) => ({ ref: e.ref, title: e.title, project: e.project, ...e.extra }))
+  // A project-less entry (a Parking lot item done without a project) has no `project` key.
+  const done = d.done.map((e) => ({ ref: e.ref, title: e.title, ...(e.project !== '' ? { project: e.project } : {}), ...e.extra }))
   const o: Obj = { date: d.date, planned: d.planned, done }
   if (d.focus.length > 0) {
     o.focus = d.focus.map((e) => ({ ref: e.ref, title: e.title, project: e.project, minutes: e.minutes, ...e.extra }))

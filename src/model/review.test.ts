@@ -102,3 +102,13 @@ describe('buildReviewPrompt general notes', () => {
     expect(buildReviewPrompt(d, TODAY)).not.toContain('…')
   })
 })
+
+describe('buildReviewPrompt with a project-less done entry', () => {
+  it('labels it "no project", never an empty project', () => {
+    const d = sample()
+    d.days['2026-11-03'].done.push({ ref: 'inbox/i1', title: 'Go to the gym', project: '', extra: {} })
+    const p = buildReviewPrompt(d, TODAY)
+    expect(p).toContain('- Go to the gym (no project)')
+    expect(p).not.toContain('()')
+  })
+})

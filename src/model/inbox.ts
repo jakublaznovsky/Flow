@@ -1,4 +1,4 @@
-import { INBOX_PATH, dayPath, projectPath, type Change, type FlowData, type ISODate } from './types'
+import { INBOX_PATH, dayPath, isLooseDone, projectPath, type Change, type Day, type FlowData, type ISODate } from './types'
 import { nextInboxId, nextTaskIdFor } from './ids'
 import { addTask, deleteTask, findTask, moveTask } from './tasks'
 
@@ -48,6 +48,46 @@ export function promoteInboxItem(
   const inbox = structuredClone(d.inbox)
   inbox.items = inbox.items.filter((i) => i.id !== id)
   return { data: { ...added.data, inbox }, changed: writes }
+}
+
+const dayCopy = (d: FlowData, date: ISODate): Day =>
+  d.days[date] ? structuredClone(d.days[date]) : { date, planned: [], done: [], focus: [], body: '', extra: {} }
+
+/**
+ * Done without a project: the Parking lot item leaves inbox.md and today's day file gets a done
+ * entry `inbox/<id>` with project '' (the item's extra kept). One change; nothing changes when
+ * inbox.md or today's day file failed to parse.
+ */
+export function completeInboxItem(d: FlowData, id: string, today: ISODate): Change {
+  const item = d.inbox.items.find((i) => i.id === id)
+  const writes = [INBOX_PATH, dayPath(today)]
+  if (!item || writes.some((p) => d.skipped.includes(p))) return noChange(d)
+  const inbox = structuredClone(d.inbox)
+  inbox.items = inbox.items.filter((i) => i.id !== id)
+  const day = dayCopy(d, today)
+  day.done.push({ ref: `inbox/${id}`, title: item.text, project: '', extra: structuredClone(item.extra) })
+  return { data: { ...d, inbox, days: { ...d.days, [today]: day } }, changed: writes }
+}
+
+/**
+ * Untick a project-less done entry of today (`nth` = which of several entries with this ref):
+ * its text goes back to the Parking lot as a new item (extra kept) and the entry leaves the day
+ * file, in one change; nothing changes when either file failed to parse.
+ */
+export function reopenLooseDone(d: FlowData, ref: string, today: ISODate, nth = 0): Change {
+  const entries = d.days[today]?.done ?? []
+  const at = entries.map((e, i) => (e.ref === ref && isLooseDone(e) ? i : -1)).filter((i) => i >= 0)[nth]
+  const writes = [INBOX_PATH, dayPath(today)]
+  if (at === undefined || writes.some((p) => d.skipped.includes(p))) return noChange(d)
+  const entry = entries[at]
+  const itemId = nextInboxId(d.inbox.items)
+  const added = addInboxItem(d, entry.title, today)
+  if (added.changed.length === 0) return noChange(d)
+  const item = added.data.inbox.items.find((i) => i.id === itemId)
+  if (item) item.extra = structuredClone(entry.extra)
+  const day = dayCopy(d, today)
+  day.done.splice(at, 1)
+  return { data: { ...added.data, days: { ...d.days, [today]: day } }, changed: writes }
 }
 
 /**

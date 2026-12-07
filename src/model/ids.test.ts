@@ -52,6 +52,14 @@ describe('nextTaskIdFor', () => {
     expect(nextTaskIdFor(d, 'b')).toBe('t10')
     expect(nextTaskIdFor(d, 'none')).toBe('t1')
   })
+  it('ignores project-less done entries (inbox/<id>), even for a project slugged "inbox"', () => {
+    const d = emptyFlow()
+    d.projects.inbox = { slug: 'inbox', title: 'Inbox', status: 'active', color: '#000', created: '2026-11-01',
+      tasks: [{ id: 't1', title: 'x', status: 'todo', created: '2026-11-01', extra: {} }], body: '', extra: {} }
+    d.days['2026-11-02'] = { date: '2026-11-02', planned: [], focus: [], body: '', extra: {},
+      done: [{ ref: 'inbox/t9', title: 'gym', project: '', extra: {} }] }
+    expect(nextTaskIdFor(d, 'inbox')).toBe('t2')
+  })
 })
 
 describe('nextInboxId', () => {

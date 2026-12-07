@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { addInboxItem, deleteInboxItem, editInboxItem, parkTask, promoteInboxItem } from './inbox'
+import { addInboxItem, completeInboxItem, deleteInboxItem, editInboxItem, parkTask, promoteInboxItem, reopenLooseDone } from './inbox'
 import { emptyFlow, type FlowData } from './types'
 
 function deepFreeze<T>(o: T): T {
@@ -180,5 +180,72 @@ describe('parkTask safety', () => {
   it("keeps the task's unknown fields on the inbox item", () => {
     const r = parkTask(deepFreeze(base()), 'flow-app/t1', T)
     expect(r.data.inbox.items.at(-1)!.extra).toEqual({ energy: 'low' })
+  })
+})
+
+describe('completeInboxItem (done without a project)', () => {
+  const withExtra = (): FlowData => {
+    const d = structuredClone(sample())
+    d.inbox.items[0].extra = { energy: 'low' }
+    d.days[T] = { date: T, planned: ['flow-app/t1'], done: [{ ref: 'flow-app/t1', title: 'A', project: 'Flow app', extra: {} }], focus: [], body: 'note', extra: {} }
+    return deepFreeze(d)
+  }
+  it('moves the item to today\'s done list as inbox/<id> with no project, in one change', () => {
+    const r = completeInboxItem(withExtra(), 'i1', T)
+    expect(r.changed).toEqual(['inbox.md', `days/${T}.md`])
+    expect(r.data.inbox.items.map((i) => i.id)).toEqual(['i2'])
+    expect(r.data.days[T].done).toEqual([
+      { ref: 'flow-app/t1', title: 'A', project: 'Flow app', extra: {} },
+      { ref: 'inbox/i1', title: 'Call dentist', project: '', extra: { energy: 'low' } },
+    ])
+    expect(r.data.days[T].planned).toEqual(['flow-app/t1'])
+    expect(r.data.days[T].body).toBe('note')
+  })
+  it('creates today\'s day file when there is none', () => {
+    const r = completeInboxItem(sample(), 'i2', T)
+    expect(r.data.days[T]).toEqual({ date: T, planned: [], done: [{ ref: 'inbox/i2', title: 'Buy milk', project: '', extra: {} }], focus: [], body: '', extra: {} })
+  })
+  it('does nothing for an unknown item, or when inbox.md or the day file failed to parse', () => {
+    const d = sample()
+    expect(completeInboxItem(d, 'i9', T)).toEqual({ data: d, changed: [] })
+    for (const path of ['inbox.md', `days/${T}.md`]) {
+      const s = deepFreeze({ ...sample(), skipped: [path] })
+      const r = completeInboxItem(s, 'i1', T)
+      expect(r.data).toBe(s)
+      expect(r.changed).toEqual([])
+    }
+  })
+})
+
+describe('reopenLooseDone', () => {
+  const done = (): FlowData => completeInboxItem(sample(), 'i1', T).data
+  it('puts the text back in the Parking lot as a new item and removes the entry, in one change', () => {
+    const d = structuredClone(done())
+    d.days[T].done[0].extra = { energy: 'low' }
+    const r = reopenLooseDone(deepFreeze(d), 'inbox/i1', T)
+    expect(r.changed).toEqual(['inbox.md', `days/${T}.md`])
+    expect(r.data.inbox.items.at(-1)).toEqual({ id: 'i3', text: 'Call dentist', created: T, extra: { energy: 'low' } })
+    expect(r.data.days[T].done).toEqual([])
+  })
+  it('picks the nth of entries sharing a ref', () => {
+    // i2 is the last item: once done, its id is free again and the next item reuses it.
+    let d = completeInboxItem(sample(), 'i2', T).data
+    d = addInboxItem(d, 'Second', T).data
+    d = completeInboxItem(d, 'i2', T).data
+    expect(d.days[T].done.map((e) => e.ref)).toEqual(['inbox/i2', 'inbox/i2'])
+    const r = reopenLooseDone(d, 'inbox/i2', T, 1)
+    expect(r.data.inbox.items.at(-1)!.text).toBe('Second')
+    expect(r.data.days[T].done.map((e) => e.title)).toEqual(['Buy milk'])
+  })
+  it('never touches a project entry, and does nothing when a file failed to parse', () => {
+    const d = structuredClone(done())
+    d.days[T].done.push({ ref: 'flow-app/t1', title: 'A', project: 'Flow app', extra: {} })
+    expect(reopenLooseDone(d, 'flow-app/t1', T).changed).toEqual([])
+    for (const path of ['inbox.md', `days/${T}.md`]) {
+      const s = deepFreeze({ ...done(), skipped: [path] })
+      const r = reopenLooseDone(s, 'inbox/i1', T)
+      expect(r.data).toBe(s)
+      expect(r.changed).toEqual([])
+    }
   })
 })

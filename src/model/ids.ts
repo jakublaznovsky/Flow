@@ -1,4 +1,4 @@
-import type { FlowData } from './types'
+import { isLooseDone, type FlowData } from './types'
 
 /** URL-safe slug: diacritics stripped, lowercase, non-alphanumerics collapsed to '-'. */
 export function slugify(title: string): string {
@@ -43,7 +43,8 @@ export function nextTaskIdFor(d: FlowData, slug: string): string {
   const used: { id: string }[] = [...(d.projects[slug]?.tasks ?? [])]
   const prefix = `${slug}/`
   for (const day of Object.values(d.days)) {
-    for (const ref of [...day.planned, ...day.done.map((e) => e.ref)]) {
+    // Project-less done entries (`inbox/<id>`) are never a project's task ids.
+    for (const ref of [...day.planned, ...day.done.filter((e) => !isLooseDone(e)).map((e) => e.ref)]) {
       if (ref.startsWith(prefix)) used.push({ id: ref.slice(prefix.length) })
     }
   }

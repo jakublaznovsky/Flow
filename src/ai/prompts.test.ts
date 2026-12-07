@@ -99,3 +99,13 @@ describe('Week calendar data stays out of AI prompts', () => {
     }
   })
 })
+
+describe('buildPlanPrompt with a project-less done entry', () => {
+  it('labels it "no project", never an empty project', () => {
+    const d = sample()
+    d.days['2026-11-03'].done.push(done('inbox/i1', 'Go to the gym', ''))
+    const p = buildPlanPrompt(d, TODAY)
+    expect(p).toContain('- Go to the gym (no project)')
+    expect(p).not.toContain('()')
+  })
+})

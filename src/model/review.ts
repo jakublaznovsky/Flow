@@ -25,7 +25,7 @@ export function buildReviewPrompt(d: FlowData, today: ISODate): string {
       if (done.length > 0) {
         out.push('Done:')
         for (const e of done) {
-          const title = d.projects[e.project]?.title ?? e.project
+          const title = e.project ? d.projects[e.project]?.title ?? e.project : 'no project'
           out.push(`- ${e.title} (${title})`)
         }
       }

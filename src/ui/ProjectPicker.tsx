@@ -6,25 +6,62 @@ interface Props {
   /** Create a project with this (non-blank) name and use it for the pending promotion. */
   onCreate: (title: string) => void
   onCancel: () => void
+  /** Done drops only: a first "No project" row (the item is done today without a project). */
+  onNoProject?: () => void
 }
 
 const NEW_ID = 'pp-new-project'
+const NONE_ID = 'pp-no-project'
 
 /**
- * Listbox of active projects, ending with "+ New project": choosing that swaps its row for a name
- * input (Enter creates, Escape goes back to the list). Escape in the list cancels.
+ * Listbox of active projects (after "No project" for a Done drop), ending with "+ New project":
+ * choosing that swaps its row for a name input (Enter creates, Escape goes back to the list).
+ * Escape anywhere else, or a pointer-down outside the picker, cancels (an outside click keeps it
+ * open while the name input holds text).
  */
-export default function ProjectPicker({ projects, onChoose, onCreate, onCancel }: Props) {
+export default function ProjectPicker({ projects, onChoose, onCreate, onCancel, onNoProject }: Props) {
   const [index, setIndex] = useState(0)
   const [naming, setNaming] = useState(false)
   const [name, setName] = useState('')
   const ref = useRef<HTMLUListElement>(null)
-  const count = projects.length + 1 // the projects, then "+ New project"
-  const newIndex = projects.length
+  const rootRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const offset = onNoProject ? 1 : 0 // "No project" comes first
+  const count = offset + projects.length + 1 // then the projects, then "+ New project"
+  const newIndex = count - 1
   useEffect(() => { ref.current?.focus() }, [])
 
+  // Latest values for the window/document listeners below (registered once).
+  const live = useRef({ onCancel, naming, name })
+  useEffect(() => { live.current = { onCancel, naming, name } })
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      // Escape in the name input only returns to the list (its own handler).
+      if (live.current.naming && e.target === inputRef.current) return
+      // The picker owns Escape while open: no other handler or shortcut sees it.
+      e.preventDefault()
+      e.stopPropagation()
+      live.current.onCancel()
+    }
+    const onPointer = (e: PointerEvent) => {
+      const target = e.target instanceof Element ? e.target : null
+      if (target && (rootRef.current?.contains(target) || target.closest('.picker-wrap'))) return
+      // Typed text is kept, as in the add forms.
+      if (live.current.naming && live.current.name.trim()) return
+      live.current.onCancel()
+    }
+    window.addEventListener('keydown', onKey, true)
+    document.addEventListener('pointerdown', onPointer, true)
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      document.removeEventListener('pointerdown', onPointer, true)
+    }
+  }, [])
+
   const pick = (i: number) => {
-    const p = projects[i]
+    if (onNoProject && i === 0) { onNoProject(); return }
+    const p = projects[i - offset]
     if (p) onChoose(p.slug)
     else if (i === newIndex) { setIndex(newIndex); setNaming(true) }
   }
@@ -39,7 +76,6 @@ export default function ProjectPicker({ projects, onChoose, onCreate, onCancel }
     if (e.key === 'ArrowDown') { e.preventDefault(); setIndex((i) => Math.min(i + 1, count - 1)) }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setIndex((i) => Math.max(i - 1, 0)) }
     else if (e.key === 'Enter') { e.preventDefault(); pick(index) }
-    else if (e.key === 'Escape') { e.preventDefault(); onCancel() }
   }
   const onNameKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
@@ -52,9 +88,19 @@ export default function ProjectPicker({ projects, onChoose, onCreate, onCancel }
     }
   }
 
-  const activeId = naming ? undefined : projects[index] ? `pp-${projects[index].slug}` : index === newIndex ? NEW_ID : undefined
+  const idAt = (i: number) => {
+    if (onNoProject && i === 0) return NONE_ID
+    const p = projects[i - offset]
+    return p ? `pp-${p.slug}` : i === newIndex ? NEW_ID : undefined
+  }
+  const activeId = naming ? undefined : idAt(index)
+  const row = (i: number) => ({
+    role: 'option' as const,
+    'aria-selected': !naming && i === index,
+    onMouseEnter: () => { if (!naming) setIndex(i) },
+  })
   return (
-    <div className="project-picker">
+    <div className="project-picker" ref={rootRef}>
       <ul
         ref={ref}
         className="project-picker-list"
@@ -64,28 +110,20 @@ export default function ProjectPicker({ projects, onChoose, onCreate, onCancel }
         aria-activedescendant={activeId}
         onKeyDown={onKeyDown}
       >
-        {projects.map((p, i) => (
-          <li
-            key={p.slug}
-            id={`pp-${p.slug}`}
-            role="option"
-            aria-selected={!naming && i === index}
-            className={!naming && i === index ? 'active' : undefined}
-            onMouseEnter={() => { if (!naming) setIndex(i) }}
-            onClick={() => onChoose(p.slug)}
-          >
+        {onNoProject && (
+          <li id={NONE_ID} {...row(0)} className={`project-picker-none${!naming && index === 0 ? ' active' : ''}`} onClick={onNoProject}>
+            No project
+          </li>
+        )}
+        {projects.map((p, j) => (
+          <li key={p.slug} id={`pp-${p.slug}`} {...row(j + offset)}
+            className={!naming && j + offset === index ? 'active' : undefined} onClick={() => onChoose(p.slug)}>
             {p.title}
           </li>
         ))}
         {!naming && (
-          <li
-            id={NEW_ID}
-            role="option"
-            aria-selected={index === newIndex}
-            className={`project-picker-add${index === newIndex ? ' active' : ''}`}
-            onMouseEnter={() => setIndex(newIndex)}
-            onClick={() => pick(newIndex)}
-          >
+          <li id={NEW_ID} {...row(newIndex)} className={`project-picker-add${index === newIndex ? ' active' : ''}`}
+            onClick={() => pick(newIndex)}>
             + New project
           </li>
         )}
@@ -94,6 +132,7 @@ export default function ProjectPicker({ projects, onChoose, onCreate, onCancel }
       {naming && (
         <div className="project-picker-new">
           <input
+            ref={inputRef}
             type="text"
             aria-label="New project name"
             placeholder="New project name"

@@ -2,7 +2,7 @@ import { taskCard, sortCards, type Card } from './board'
 import { addDays } from './dates'
 import { doneOn } from './stats'
 import { findTask, moveTask } from './tasks'
-import { projectPath, type Change, type DoneEntry, type FlowData, type ISODate, type Task } from './types'
+import { isLooseDone, projectPath, type Change, type DoneEntry, type FlowData, type ISODate, type Task } from './types'
 
 const merge = (a: string[], b: string[]) => [...new Set([...a, ...b])]
 
@@ -96,7 +96,7 @@ export function periodPlan(
       else byDate.get(t.scheduled)?.push(taskCard(project, t))
     }
   }
-  const inFilter = (e: DoneEntry) => filter === null || e.ref.startsWith(`${filter}/`)
+  const inFilter = (e: DoneEntry) => filter === null || (!isLooseDone(e) && e.ref.startsWith(`${filter}/`))
   return {
     days: dates.map((date) => ({
       date,
