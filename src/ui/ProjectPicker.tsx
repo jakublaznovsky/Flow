@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import type { PromoteTo } from '../model/inbox'
 
 interface Props {
   projects: { slug: string; title: string }[]
@@ -8,6 +9,11 @@ interface Props {
   onCancel: () => void
   /** Done drops only: a "No project" row after the projects (the item is done today without a project). */
   onNoProject?: () => void
+  /** Phone only: a "Move to" choice above the list (the desktop knows the column from the drop). */
+  targets?: { value: PromoteTo; label: string }[]
+  /** The chosen one of `targets`. */
+  target?: PromoteTo
+  onTarget?: (value: PromoteTo) => void
 }
 
 const NEW_ID = 'pp-new-project'
@@ -19,10 +25,11 @@ const NONE_ID = 'pp-no-project'
  * Escape anywhere else, or a pointer-down outside the picker, cancels (an outside click keeps it
  * open while the name input holds text).
  */
-export default function ProjectPicker({ projects, onChoose, onCreate, onCancel, onNoProject }: Props) {
+export default function ProjectPicker({ projects, onChoose, onCreate, onCancel, onNoProject, targets, target, onTarget }: Props) {
   const [index, setIndex] = useState(0)
   const [naming, setNaming] = useState(false)
   const [name, setName] = useState('')
+  const targetName = useId()
   const ref = useRef<HTMLUListElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -102,6 +109,17 @@ export default function ProjectPicker({ projects, onChoose, onCreate, onCancel, 
   })
   return (
     <div className="project-picker" ref={rootRef}>
+      {targets && (
+        <div className="project-picker-targets" role="radiogroup" aria-label="Move to">
+          {targets.map(({ value, label }) => (
+            <label key={value}>
+              {/* The rows change with the target ("No project"), so the highlight starts over. */}
+              <input type="radio" name={targetName} checked={value === target} onChange={() => { setIndex(0); onTarget?.(value) }} />
+              <span>{label}</span>
+            </label>
+          ))}
+        </div>
+      )}
       <ul
         ref={ref}
         className="project-picker-list"

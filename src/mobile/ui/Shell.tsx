@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { logIssue } from '../../storage/flowRepo'
 import { useFlow } from '../../ui/useFlow'
 import type { MobileHost } from '../host'
@@ -7,7 +8,8 @@ import type { SessionControl } from '../sessionControl'
 import { MobileContext, type MobileCtx, type SettingsScreen, type Sheet, type Tab } from './mobileContext'
 import { OpenFailed } from './OpenFailed'
 import { BoardTab } from './BoardTab'
-import { CalendarTab, ParkingTab, SettingsScreens } from './placeholders'
+import { ParkingTab } from './ParkingTab'
+import { CalendarTab, SettingsScreens } from './placeholders'
 import { Sheets } from './Sheets'
 import { TabBar } from './TabBar'
 import { TodayTab } from './TodayTab'
@@ -65,7 +67,8 @@ export function Shell({ host, control, session, opening, onReload }: { host: Mob
         <div className="m-screen" key={screen ?? tab}>
           {screen ? <SettingsScreens screen={screen} /> : <TabScreen />}
         </div>
-        <TabBar tab={tab} onTab={(t) => { setScreen(null); setTab(t) }} onCapture={() => setSheet({ kind: 'capture' })} />
+        {/* flushSync: the field gets the focus within the tap; only then does iOS show the keyboard. */}
+        <TabBar tab={tab} onTab={(t) => { setScreen(null); setTab(t) }} onCapture={() => flushSync(() => setSheet({ kind: 'capture' }))} />
         <Sheets key={sheet?.kind} sheet={sheet} />
       </div>
     </MobileContext>

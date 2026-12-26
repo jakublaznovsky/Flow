@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { addInboxItem, completeInboxItem, deleteInboxItem, editInboxItem, parkTask, promoteInboxItem, reopenLooseDone } from './inbox'
+import { addInboxItem, completeInboxItem, deleteInboxItem, editInboxItem, parkTask, promoteInboxItem, promoteToProject, reopenLooseDone } from './inbox'
+import { configureIdSuffix } from './ids'
 import { emptyFlow, type FlowData } from './types'
 
 function deepFreeze<T>(o: T): T {
@@ -90,6 +91,41 @@ describe('promoteInboxItem', () => {
   it('a skipped day file does not block a To do promotion', () => {
     const d = deepFreeze({ ...structuredClone(sample()), skipped: [`days/${T}.md`] })
     expect(promoteInboxItem(d, 'i1', 'flow-app', 'todo', T).changed).toEqual(['inbox.md', 'projects/flow-app.md'])
+  })
+})
+
+describe('promoteToProject', () => {
+  it('tomorrow: a To do task planned for the next day, in one change', () => {
+    const r = promoteToProject(sample(), 'i1', { slug: 'flow-app' }, 'tomorrow', T)
+    expect(r.data.projects['flow-app'].tasks).toEqual([{ id: 't1', title: 'Call dentist', status: 'todo', created: T, scheduled: '2026-11-05', extra: {} }])
+    expect(r.data.inbox.items.map((i) => i.id)).toEqual(['i2'])
+    expect([...r.changed].sort()).toEqual(['inbox.md', 'projects/flow-app.md'])
+    expect(r.added).toEqual({ slug: 'flow-app', ref: 'flow-app/t1' })
+  })
+  it('creates the project in the same change', () => {
+    const r = promoteToProject(sample(), 'i1', { create: 'Home' }, 'todo', T)
+    expect(r.data.projects.home.tasks.map((t) => t.title)).toEqual(['Call dentist'])
+    expect(r.added).toEqual({ slug: 'home', ref: 'home/t1' })
+  })
+  it('creates no project when the item cannot be promoted', () => {
+    const d = deepFreeze({ ...structuredClone(sample()), skipped: ['inbox.md'] })
+    expect(promoteToProject(d, 'i1', { create: 'Home' }, 'todo', T)).toEqual({ data: d, changed: [] })
+    expect(promoteToProject(sample(), 'zz', { create: 'Home' }, 'todo', T).changed).toEqual([])
+    expect(promoteToProject(sample(), 'i1', { create: '  ' }, 'todo', T).changed).toEqual([])
+  })
+  it('done and tomorrow work while syncing (every new id gets its own random suffix)', () => {
+    let n = 0
+    configureIdSuffix(() => `000${n++}`)
+    try {
+      const done = promoteToProject(sample(), 'i1', { slug: 'flow-app' }, 'done', T)
+      const [task] = done.data.projects['flow-app'].tasks
+      expect(task).toMatchObject({ title: 'Call dentist', status: 'done', done: T })
+      expect(done.data.days[T].done.map((e) => e.ref)).toEqual([`flow-app/${task.id}`])
+      const tomorrow = promoteToProject(sample(), 'i1', { slug: 'flow-app' }, 'tomorrow', T)
+      expect(tomorrow.data.projects['flow-app'].tasks[0].scheduled).toBe('2026-11-05')
+    } finally {
+      configureIdSuffix(null)
+    }
   })
 })
 

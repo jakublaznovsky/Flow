@@ -1,11 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { cleanHiddenColumns } from './hiddenColumns'
 import { boardColumns, searchCards, type Card as CardData, type ColumnId } from '../model/board'
-import { addInboxItem, completeInboxItem, parkTask, promoteInboxItem } from '../model/inbox'
-import { addDays } from '../model/dates'
+import { addInboxItem, completeInboxItem, parkTask, promoteToProject, type PromoteTo } from '../model/inbox'
 import type { CalendarView } from '../model/period'
-import { moveToColumn, scheduleTask } from '../model/schedule'
-import { isLooseDone, type Change } from '../model/types'
+import { moveToColumn } from '../model/schedule'
+import { isLooseDone } from '../model/types'
 import { addDecision, createProject, updateProject } from '../model/projects'
 import { doneOn, projectProgress, weekDates } from '../model/stats'
 import { logFocus } from '../model/focus'
@@ -63,11 +62,6 @@ interface Props {
   /** Settings → Sync (only when the host offers sync). */
   sync?: SyncSettingsProps
 }
-
-/** Columns an inbox item can be promoted into (Tomorrow = To do planned for tomorrow; Done = done today). */
-export type PromoteTo = 'todo' | 'today' | 'tomorrow' | 'done'
-
-const mergeChanges = (a: Change, b: Change): Change => ({ data: b.data, changed: [...new Set([...a.changed, ...b.changed])] })
 
 export interface DropContext {
   flow: ReturnType<typeof useFlow>
@@ -133,30 +127,15 @@ export function usePromotion(flow: ReturnType<typeof useFlow>, query = '') {
   const promote = (target: { slug: string } | { create: string }) => {
     if (!pending || !flow.data) return
     const { itemId, to } = pending
-    let slug = 'slug' in target ? target.slug : ''
-    let newKey: string | null = null
+    let added: { slug: string; ref: string } | undefined
     flow.apply((d) => {
-      let base: Change = { data: d, changed: [] }
-      if ('create' in target) {
-        const created = createProject(d, target.create, flow.today)
-        if (!created.slug) return base
-        slug = created.slug
-        base = created
-      }
-      const before = new Set(base.data.projects[slug]?.tasks.map((t) => t.id))
-      const c = promoteInboxItem(base.data, itemId, slug, to === 'tomorrow' ? 'todo' : to, flow.today)
-      // All or nothing: a project made here only exists together with its promoted task.
-      if (c.changed.length === 0) return { data: d, changed: [] }
-      const added = c.data.projects[slug]?.tasks.find((t) => !before.has(t.id))
-      if (added) newKey = `${slug}/${added.id}`
-      const promoted = mergeChanges(base, c)
-      // Tomorrow: the new To do task is planned for the next day in the same save.
-      if (newKey && to === 'tomorrow') return mergeChanges(promoted, scheduleTask(promoted.data, newKey, addDays(flow.today, 1), flow.today))
-      return promoted
+      const c = promoteToProject(d, itemId, target, to, flow.today)
+      added = c.added
+      return c
     })
-    if (newKey) {
-      flow.remember(slug)
-      reorder(flow, `inbox/${itemId}`, 'inbox', to, pending.index, newKey, query)
+    if (added) {
+      flow.remember(added.slug)
+      reorder(flow, `inbox/${itemId}`, 'inbox', to, pending.index, added.ref, query)
     }
     setPending(null)
   }

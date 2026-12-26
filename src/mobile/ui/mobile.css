@@ -176,7 +176,7 @@ body { overflow: hidden; overscroll-behavior: none; -webkit-tap-highlight-color:
 
 /* ---------- Board ---------- */
 .m-board-bar { position: sticky; top: calc(-1 * var(--space-2)); z-index: 1; display: grid; gap: var(--space-2); margin: calc(-1 * var(--space-2)) calc(-1 * var(--space-4)) var(--space-2); padding: var(--space-2) var(--space-4); background: var(--bg); }
-.m-segments { display: flex; padding: 2px; gap: 2px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-md); }
+.m-segments, .project-picker-targets { display: flex; padding: 2px; gap: 2px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-md); }
 .m-segments [role='radio'] { flex: 1; min-width: 0; padding: 0 2px; font-size: 15px; white-space: nowrap; border: 0; border-radius: calc(var(--radius-md) - 2px); background: none; color: var(--text-muted); }
 .m-segments [role='radio'][aria-checked='true'] { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: var(--shadow-sm); }
 .m-chips { display: flex; gap: var(--space-2); margin: 0 calc(-1 * var(--space-4)); padding: 0 var(--space-4); overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
@@ -184,3 +184,30 @@ body { overflow: hidden; overscroll-behavior: none; -webkit-tap-highlight-color:
 .m-chips [aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
 /* A vertical drag scrolls; a horizontal swipe is ours (decided on pointerup). */
 .m-board-cols { touch-action: pan-y; min-height: 50vh; }
+
+/* ---------- Capture and Parking ---------- */
+.m-capture { min-height: 72px; max-height: 30vh; line-height: 1.4; resize: none; }
+.m-capture-task { display: flex; gap: var(--space-2); }
+.m-capture-task > .m-btn { flex: 1; min-width: 0; }
+/* An icon over which the system's own list opens. */
+.m-choose { position: relative; border: 1px solid var(--border-strong); }
+.m-choose svg { transform: rotate(90deg); }
+.m-choose select { position: absolute; inset: -1px; width: calc(100% + 2px); height: calc(100% + 2px); opacity: 0; font-size: 16px; }
+.m-choose:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.m-parked p { margin: 0; line-height: 1.4; }
+.m-parked div { display: flex; justify-content: space-between; margin: var(--space-1) calc(-1 * var(--space-2)) calc(-1 * var(--space-2)); }
+.m-parked button { padding: 0 var(--space-2); border: 0; border-radius: var(--radius-md); background: none; color: var(--accent-text); font-weight: 500; }
+.m-parked button:active { background: var(--surface-hover); }
+.m-parked .is-danger { color: var(--danger); }
+.project-picker { display: grid; gap: var(--space-2); }
+.project-picker-targets label { position: relative; flex: 1 0 auto; }
+.project-picker-targets input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; }
+.project-picker-targets span { display: grid; place-items: center; min-height: 44px; padding: 0 var(--space-1); border-radius: calc(var(--radius-md) - 2px); color: var(--text-muted); font-size: 15px; }
+.project-picker-targets input:checked + span { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: var(--shadow-sm); }
+.project-picker-targets input:focus-visible + span { outline: 2px solid var(--accent); }
+.project-picker-list { margin: 0 calc(-1 * var(--space-2)); padding: 0; border-radius: var(--radius-md); list-style: none; }
+.project-picker-list li { display: flex; align-items: center; min-height: 44px; padding: 10px var(--space-2); border-radius: var(--radius-md); touch-action: manipulation; }
+.project-picker-list li.active { background: var(--accent-soft); color: var(--accent-text); }
+.project-picker-list .project-picker-add, .project-picker-list .project-picker-none { color: var(--text-muted); }
+.project-picker-new { padding-bottom: var(--space-1); }
+.project-picker-new input { width: 100%; min-height: 44px; padding: 10px var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface); font-size: 16px; }

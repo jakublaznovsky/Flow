@@ -3,7 +3,6 @@ import { Screen } from './Screen'
 
 /** Screens still to come: only their header. */
 export const CalendarTab = () => <Screen title="Calendar" />
-export const ParkingTab = () => <Screen title="Parking" />
 
 const SCREEN: Record<SettingsScreen, string> = { settings: 'Settings', projects: 'Projects', issues: 'Issue log' }
 

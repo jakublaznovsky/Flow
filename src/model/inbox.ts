@@ -1,5 +1,8 @@
 import { INBOX_PATH, dayPath, isLooseDone, projectPath, type Change, type Day, type FlowData, type ISODate } from './types'
-import { nextInboxIdFor, nextTaskIdFor } from './ids'
+import { addDays } from './dates'
+import { nextInboxIdFor } from './ids'
+import { createProject } from './projects'
+import { scheduleTask } from './schedule'
 import { addTask, deleteTask, findTask, moveTask } from './tasks'
 
 const noChange = (d: FlowData): Change => ({ data: d, changed: [] })
@@ -40,14 +43,34 @@ export function promoteInboxItem(
   if (!item || !d.projects[slug]) return noChange(d)
   const writes = [INBOX_PATH, projectPath(slug), ...(to === 'todo' ? [] : [dayPath(today)])]
   if (writes.some((p) => d.skipped.includes(p))) return noChange(d)
-  const ref = `${slug}/${nextTaskIdFor(d, slug)}`
   let added = addTask(d, slug, item.text, to === 'today' ? 'today' : 'todo', today)
   if (added.changed.length === 0) return noChange(d)
-  if (to === 'done') added = moveTask(added.data, ref, 'done', today)
+  // The id is read back: while syncing, asking for the next id twice gives two different ones.
+  if (to === 'done') added = moveTask(added.data, `${slug}/${added.data.projects[slug].tasks.at(-1)!.id}`, 'done', today)
   if (added.changed.length === 0) return noChange(d)
   const inbox = structuredClone(d.inbox)
   inbox.items = inbox.items.filter((i) => i.id !== id)
   return { data: { ...added.data, inbox }, changed: writes }
+}
+
+/** Where an inbox item can be promoted to (Tomorrow = To do planned for tomorrow; Done = done today). */
+export type PromoteTo = 'todo' | 'today' | 'tomorrow' | 'done'
+
+/**
+ * `promoteInboxItem` into an existing project, or into one created here with the title `create`.
+ * One change, all or nothing: a new project only exists together with its task. `added`: that task.
+ */
+export function promoteToProject(
+  d: FlowData, id: string, target: { slug: string } | { create: string }, to: PromoteTo, today: ISODate,
+): Change & { added?: { slug: string; ref: string } } {
+  const base = 'create' in target ? createProject(d, target.create, today) : { data: d, changed: [], slug: target.slug }
+  const { slug } = base
+  const promoted = promoteInboxItem(base.data, id, slug, to === 'tomorrow' ? 'todo' : to, today)
+  if (promoted.changed.length === 0) return noChange(d)
+  const ref = `${slug}/${promoted.data.projects[slug].tasks.at(-1)!.id}`
+  // Tomorrow: the new To do task is planned for the next day in the same change.
+  const planned = to === 'tomorrow' ? scheduleTask(promoted.data, ref, addDays(today, 1), today) : { data: promoted.data, changed: [] }
+  return { data: planned.data, changed: [...new Set([...base.changed, ...promoted.changed, ...planned.changed])], added: { slug, ref } }
 }
 
 const dayCopy = (d: FlowData, date: ISODate): Day =>
