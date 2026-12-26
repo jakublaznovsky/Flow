@@ -3,19 +3,16 @@ import { addInboxItem } from '../../model/inbox'
 import { addTask } from '../../model/tasks'
 import { INBOX_PATH, projectPath } from '../../model/types'
 import { useEnter } from '../../ui/useEnter'
-import type { MobileHost } from '../host'
+import { draftOf, keepDraft } from '../drafts'
 import { BottomSheet } from './BottomSheet'
 import { ChevronIcon } from './icons'
 import { useMobile } from './mobileContext'
 
-/** Text of a sheet closed without saving, for the next time it opens. In memory only. */
-const drafts = new WeakMap<MobileHost, string>()
-
-/** Capture a thought: Enter puts it in the Parking lot; or it becomes a task in a project. */
+/** Capture a thought: Enter puts it in the Parking lot; or it becomes a task in a project. Closed without saving, it keeps the text for the next time. */
 export function CaptureSheet() {
   const { flow, host, closeSheet } = useMobile()
   const { data, today, lastProject } = flow
-  const [text, setText] = useState(drafts.get(host) ?? '')
+  const [text, setText] = useState(draftOf(host, 'capture') ?? '')
   const [chosen, setChosen] = useState<string | null>(null)
   const active = Object.values(data.projects).filter((p) => p.status === 'active')
   const project = active.find((p) => p.slug === chosen) ?? active.find((p) => p.slug === lastProject) ?? active[0]
@@ -35,7 +32,7 @@ export function CaptureSheet() {
   useLayoutEffect(() => { field.current!.setSelectionRange(text.length, text.length) }, [])
 
   const change = (value: string) => {
-    drafts.set(host, value)
+    keepDraft(host, 'capture', value || undefined)
     setText(value)
   }
   /** Set by the first of two quick taps, which can both come before the sheet is gone. */
@@ -52,7 +49,7 @@ export function CaptureSheet() {
     })
     if (!saved.current) return
     if (slug) flow.remember(slug)
-    drafts.delete(host)
+    keepDraft(host, 'capture', undefined)
     closeSheet()
   }
   useEnter(field, () => save(null))

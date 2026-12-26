@@ -3,6 +3,7 @@ import { localDate } from '../model/dates'
 import { logIssue, reasonOf } from '../storage/flowRepo'
 import type { SyncStatus } from '../sync/connection'
 import { decodeCode } from '../sync/pairing'
+import { dropDrafts, restoreDrafts, storeDrafts } from './drafts'
 import type { MobileHost } from './host'
 import type { MobileSession } from './session'
 
@@ -68,7 +69,10 @@ export class SessionControl {
   start(): void {
     if (this.started || !this.host.deps.baseUrl) return
     this.started = true
-    void this.inOrder(() => this.openStored(this.turn))
+    void this.inOrder(async () => {
+      await restoreDrafts(this.host)
+      await this.openStored(this.turn)
+    })
   }
 
   /** The app is back: connect again, and try again to read what could not be read. A welcome only changes when that finds something. */
@@ -109,7 +113,14 @@ export class SessionControl {
     }, (s) => this.open(s))
   }
 
-  /** Stop syncing (or leave a join) and forget the code; the documents stay on the phone. */
+  /** Stop syncing: `leave`, and nothing typed stays either. */
+  async stop(): Promise<void> {
+    const left = this.leave() // the sheets are gone when this returns
+    await dropDrafts(this.host)
+    await left
+  }
+
+  /** Leave a session (or a join) and forget the code; the documents stay on the phone. */
   leave(note: SyncStatus | null = null): Promise<void> {
     this.turn++
     this.show({ at: 'welcome', note })
@@ -122,7 +133,7 @@ export class SessionControl {
     })
   }
 
-  /** The app goes to the background: everything typed (`beforePause`) or applied so far reaches the disk. */
+  /** The app goes to the background: everything typed (`beforePause`, the drafts) or applied so far reaches the disk. */
   async pause(): Promise<void> {
     this.pausedAt = this.host.now().getTime()
     for (const cb of this.unapplied) {
@@ -133,7 +144,9 @@ export class SessionControl {
       }
     }
     const session = this.current
+    const drafts = storeDrafts(this.host)
     await this.saved()
+    await drafts
     await session?.flush().catch(() => {}) // logged by the session
   }
 

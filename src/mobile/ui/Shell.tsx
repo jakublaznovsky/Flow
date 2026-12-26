@@ -61,7 +61,7 @@ export function Shell({ host, control, session, opening, onReload }: { host: Mob
     openScreen: setScreen,
     closeScreen,
     beforePause: control.beforePause,
-    stopSyncing: () => control.leave(),
+    stopSyncing: () => control.stop(),
     joinWithCode: (code) => control.join(code),
   }
   const Showing = screen ? SCREEN[screen] : TAB[tab]

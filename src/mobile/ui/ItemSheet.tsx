@@ -4,17 +4,11 @@ import { GRID_END } from '../../model/timeblock'
 import type { ISODate } from '../../model/types'
 import { createItem } from '../../ui/calendarDrop'
 import { useEnter } from '../../ui/useEnter'
-import type { MobileHost } from '../host'
+import { draftOf, keepDraft, type Times } from '../drafts'
 import { BottomSheet } from './BottomSheet'
 import { useMobile } from './mobileContext'
 
 const HOUR = 60
-
-/** `length`: how long the item is when its start changes; null: the end was set to a time before the start, so it stays. */
-interface Times { start: string; end: string; length: number | null }
-
-/** An item closed without saving, for the next time the sheet opens; `times` only when they were changed. In memory only. */
-const drafts = new WeakMap<MobileHost, { title: string; times?: Times }>()
 
 /** Minutes of a time field's value; null while it is not filled. */
 const minutes = (value: string): number | null => {
@@ -32,10 +26,10 @@ function block(start: string, end: string) {
   return s === null || e === null || e <= s ? null : { start: s, end: e }
 }
 
-/** Add a calendar item, first offered on `date`; `onAdded` gets the day it was saved to. */
+/** Add a calendar item, first offered on `date`; `onAdded` gets the day it was saved to. Closed without saving, it keeps the title, and times that were changed, for the next time. */
 export function ItemSheet({ date: initial, onAdded }: { date: ISODate; onAdded(date: ISODate): void }) {
   const { flow, host, closeSheet } = useMobile()
-  const [draft] = useState(() => drafts.get(host))
+  const [draft] = useState(() => draftOf(host, 'item'))
   const [title, setTitle] = useState(draft?.title ?? '')
   const [date, setDate] = useState(initial)
   const [times, setTimes] = useState<Times>(() => {
@@ -50,8 +44,7 @@ export function ItemSheet({ date: initial, onAdded }: { date: ISODate; onAdded(d
 
   const keep = (text: string, times?: Times) => {
     // Without a title nothing is worth keeping.
-    if (text.trim()) drafts.set(host, { title: text, times })
-    else drafts.delete(host)
+    keepDraft(host, 'item', text.trim() ? { title: text, times } : undefined)
   }
   const changeTitle = (text: string) => {
     setTitle(text)
@@ -82,7 +75,7 @@ export function ItemSheet({ date: initial, onAdded }: { date: ISODate; onAdded(d
       return c
     })
     if (!saved.current) return
-    drafts.delete(host)
+    keepDraft(host, 'item', undefined)
     closeSheet()
     onAdded(date)
   }

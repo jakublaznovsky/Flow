@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { StrictMode, useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -433,6 +433,33 @@ describe('the app', () => {
     act(() => phone.resume())
     expect(await screen.findByText('Next day')).toBeInTheDocument()
     await waitFor(() => expect(phone.sessions[0].files[PROJECT]).not.toContain('scheduled'))
+  })
+
+  it('typed and not saved: there again after the phone ended the app; gone once saved, and after Stop syncing', async () => {
+    const phone = await paired()
+    const capture = () => screen.getByRole('textbox', { name: 'Capture a thought' })
+    await userEvent.click(button('Capture'))
+    await userEvent.type(capture(), 'half a tho')
+    act(() => phone.pause())
+    await settle()
+    cleanup()
+
+    const next = fakeHost({ files: files(), code: CODE })
+    await next.settings.set('drafts', await phone.settings.get('drafts'))
+    render(<MobileApp host={next.host} />)
+    await todayTab()
+    await userEvent.click(button('Capture'))
+    expect(capture()).toHaveValue('half a tho')
+    await userEvent.type(capture(), 'ught{Enter}')
+    expect(await next.settings.get('drafts')).toBeNull()
+
+    await userEvent.click(button('Capture'))
+    await userEvent.type(capture(), 'secret')
+    act(() => next.pause())
+    await settle()
+    expect(await next.settings.get('drafts')).toEqual({ capture: 'secret' })
+    await act(() => ctx.stopSyncing())
+    expect(await next.settings.get('drafts')).toBeNull()
   })
 
   it('resume wakes the connection, and tells how long the app was away', async () => {
