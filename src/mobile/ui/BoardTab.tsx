@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react'
-import { boardColumns, type ColumnId } from '../../model/board'
-import { logIssue } from '../../storage/flowRepo'
+import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react'
+import { boardColumns } from '../../model/board'
 import { cleanHiddenColumns } from '../../ui/hiddenColumns'
 import { MobileCard } from './MobileCard'
 import { useMobile, type MobileCtx } from './mobileContext'
 import { Screen } from './Screen'
+import { Segments } from './Segments'
+import { useSessionSetting } from './useSessionSetting'
 
 type Column = 'todo' | 'today' | 'tomorrow'
 const COLUMNS: { id: Column; title: string }[] = [
@@ -19,25 +20,9 @@ const OWN_GESTURE = 'input:not([type=checkbox]), textarea, select'
 /** The column last shown, per session: the tab remembers it while the app runs, nothing is stored. */
 const chosen = new WeakMap<MobileCtx['session'], Column>()
 
-/** The hidden columns, read once per session (null until known); a failed read shows all and logs one line. */
-const hiddenOf = new WeakMap<MobileCtx['session'], readonly ColumnId[]>()
-
 /** Columns not turned off in the local setting `hiddenColumns`; all three if that would leave none. Null until the setting is read. */
 function useShownColumns() {
-  const { settings, session, host } = useMobile()
-  const [hidden, setHidden] = useState<readonly ColumnId[] | undefined>(hiddenOf.get(session))
-  useEffect(() => {
-    if (hiddenOf.has(session)) return
-    let gone = false
-    settings.get<unknown>('hiddenColumns').then(cleanHiddenColumns, (e) => {
-      void logIssue(host.deps.local, 'hiddenColumns', `could not be read: ${e instanceof Error ? e.message : String(e)}`)
-      return []
-    }).then((v) => {
-      hiddenOf.set(session, v)
-      if (!gone) setHidden(v)
-    })
-    return () => { gone = true }
-  }, [settings, session, host])
+  const [hidden] = useSessionSetting('hiddenColumns', cleanHiddenColumns)
   if (!hidden) return null
   const shown = COLUMNS.filter(({ id }) => !hidden.includes(id))
   return shown.length > 0 ? shown : COLUMNS
@@ -61,22 +46,11 @@ function Board({ shown }: { shown: typeof COLUMNS }) {
     const scroller = body.current?.closest('.m-scroll')
     if (scroller) scroller.scrollTop = 0
   }
-  const refs = useRef<Partial<Record<Column, HTMLButtonElement | null>>>({})
 
   const projects = Object.values(data.projects).filter((p) => p.status === 'active')
   const filterGone = filter !== null && !projects.some((p) => p.slug === filter)
   useEffect(() => { if (filterGone) setFilter(null) }, [filterGone, setFilter])
   const cards = boardColumns(data, today, filterGone ? null : filter, order)[column]
-
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0
-    if (!step) return
-    e.preventDefault()
-    const i = shown.findIndex((c) => c.id === column)
-    const next = shown[(i + step + shown.length) % shown.length].id
-    choose(next)
-    refs.current[next]?.focus()
-  }
 
   // A swipe is decided on pointerup, from where the one primary pointer began.
   const start = useRef<{ id: number; x: number; y: number; ex: number; ey: number } | null>(null)
@@ -116,16 +90,7 @@ function Board({ shown }: { shown: typeof COLUMNS }) {
   return (
     <Screen title="Board">
       <div className="m-board-bar">
-        <div className="m-segments" role="radiogroup" aria-label="Column" onKeyDown={onKeyDown}>
-          {shown.map(({ id, title }) => (
-            <button
-              key={id} ref={(el) => { refs.current[id] = el }} type="button" role="radio" className="m-hit"
-              aria-checked={id === column} tabIndex={id === column ? 0 : -1} onClick={() => choose(id)}
-            >
-              {title}
-            </button>
-          ))}
-        </div>
+        <Segments label="Column" options={shown} value={column} onChange={choose} />
         <div className="m-chips" role="group" aria-label="Project filter">
           <button type="button" className="m-hit" aria-pressed={filter === null || filterGone} onClick={() => setFilter(null)}>All projects</button>
           {projects.map((p) => (

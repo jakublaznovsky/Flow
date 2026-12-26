@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react'
-import type { FlowData } from '../../model/types'
+import type { FlowData, ISODate } from '../../model/types'
 import type { SyncStatus } from '../../sync/connection'
 import type { Settings } from '../../ui/settings'
 import type { useFlow } from '../../ui/useFlow'
@@ -14,6 +14,7 @@ export type Sheet =
   | { kind: 'menu'; ref: string }
   | { kind: 'schedule'; ref: string }
   | { kind: 'edit'; ref: string }
+  | { kind: 'item'; date: ISODate; onAdded(date: ISODate): void }
   | { kind: 'picker'; inboxId: string }
   | null
 
