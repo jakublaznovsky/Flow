@@ -12,7 +12,7 @@ type SessionModule = Awaited<ReturnType<MobileHost['load']>>
 /** What the phone shows. Only `open` has a session whose store may be used. */
 export type Phase =
   | { at: 'opening' }
-  /** The stored code or the space could not be read (logged): the title and "Try again". */
+  /** The stored code or the space could not be read (logged): the title, "Try again" and "Enter code". */
   | { at: 'failed' }
   /** Not paired. `note`: why the last try ended, as a sync status. */
   | { at: 'welcome'; note: SyncStatus | null }
@@ -184,6 +184,7 @@ export class SessionControl {
 
   private begin(failed: SyncStatus, make: (m: SessionModule) => Promise<MobileSession | null>, enter: (s: MobileSession) => void | Promise<void>): Promise<boolean> {
     const turn = ++this.turn
+    const from = this.phase.at
     this.abandon()
     this.show({ at: 'joining', session: null })
     return this.inOrder(async () => {
@@ -207,6 +208,7 @@ export class SessionControl {
         this.unsure = unsure
         // The session before may be stopped by now: open the stored code again.
         if (before) await this.openStored(turn)
+        else if (from === 'failed') this.show({ at: 'failed' })
         else this.show({ at: 'welcome', note: failed })
         return false
       }

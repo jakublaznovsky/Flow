@@ -30,7 +30,7 @@ export function MobileApp({ host }: { host: MobileHost }) {
   const screen = () => {
     switch (phase.at) {
       case 'opening': return <Opening />
-      case 'failed': return <OpenFailed onRetry={() => control.retry()} />
+      case 'failed': return <OpenFailed onRetry={() => control.retry()} onJoin={(code) => void control.join(code)} />
       case 'welcome': return (
         <Welcome host={host}>
           {host.deps.baseUrl && (

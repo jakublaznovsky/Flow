@@ -60,7 +60,7 @@ export function Shell({ host, control, session, opening, onReload }: { host: Mob
   useBack(screen !== null, closeScreen)
   useBack(screen !== null && screen !== 'settings', closeScreen)
 
-  if (!data) return failed ? <OpenFailed onRetry={onReload} /> : opening
+  if (!data) return failed ? <OpenFailed onRetry={onReload} onJoin={(code) => void control.join(code)} /> : opening
   const ctx: MobileCtx = {
     flow: { ...flow, data },
     settings: host.settings,
