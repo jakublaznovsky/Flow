@@ -1,20 +1,30 @@
 # Builds the phone apps (mobile/). Owner's guide: docs/mobile-release.md.
 # Trigger: run manually from the Actions tab (Android and iOS), or push to main with changes to the
 # app (Android only: macOS minutes cost ten times as much in a private repository).
-# Without the signing secrets each job still makes its unsigned build and shows a notice.
+# Signed builds and the TestFlight upload run only from main and only with the signing secrets;
+# otherwise each job still makes its unsigned build and shows a notice.
 name: Mobile
 
 on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['src/**', 'mobile/**', 'package.json']
+    paths:
+      - 'src/**'
+      - 'mobile/**'
+      - 'mobile.html'
+      - 'vite.config.ts'
+      - 'vite.mobile.config.ts'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'scripts/mobile-version.mjs'
+      - '.github/workflows/mobile.yml'
 
 permissions:
   contents: read
 
 concurrency:
-  group: mobile-${{ github.ref }}
+  group: mobile-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -24,14 +34,21 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # `if` cannot read secrets, so this step says whether they are all there.
+      # `if` cannot read secrets, so this step says whether the signed build can run.
       - id: signing
         env:
           HAS_ALL: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' }}
+          ON_MAIN: ${{ github.ref == 'refs/heads/main' }}
           SYNC_URL: ${{ vars.SYNC_URL }}
         run: |
-          echo "ready=$HAS_ALL" >> "$GITHUB_OUTPUT"
-          if [ "$HAS_ALL" != "true" ]; then
+          if [ "$HAS_ALL" = "true" ] && [ "$ON_MAIN" = "true" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$ON_MAIN" != "true" ]; then
+            echo "::notice title=No signed build::Signed builds run only from the branch main."
+          elif [ "$HAS_ALL" != "true" ]; then
             echo "::notice title=No signed Android build::Add the repository secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD (docs/mobile-release.md)."
           fi
           case "$SYNC_URL" in
@@ -112,10 +129,17 @@ jobs:
       - id: signing
         env:
           HAS_ALL: ${{ secrets.IOS_CERT_P12_BASE64 != '' && secrets.IOS_CERT_PASSWORD != '' && secrets.IOS_PROFILE_BASE64 != '' && secrets.ASC_KEY_ID != '' && secrets.ASC_ISSUER_ID != '' && secrets.ASC_KEY_P8 != '' }}
+          ON_MAIN: ${{ github.ref == 'refs/heads/main' }}
           SYNC_URL: ${{ vars.SYNC_URL }}
         run: |
-          echo "ready=$HAS_ALL" >> "$GITHUB_OUTPUT"
-          if [ "$HAS_ALL" != "true" ]; then
+          if [ "$HAS_ALL" = "true" ] && [ "$ON_MAIN" = "true" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$ON_MAIN" != "true" ]; then
+            echo "::notice title=No signed build::Signed builds run only from the branch main."
+          elif [ "$HAS_ALL" != "true" ]; then
             echo "::notice title=No TestFlight upload::Add the repository secrets IOS_CERT_P12_BASE64, IOS_CERT_PASSWORD, IOS_PROFILE_BASE64, ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_P8 (docs/mobile-release.md)."
           fi
           case "$SYNC_URL" in
@@ -156,6 +180,13 @@ jobs:
           -sdk iphonesimulator -destination 'generic/platform=iOS Simulator'
           ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO
           build
+
+      # Not in git until the first macOS build has made it: docs/mobile-release.md, part 2.
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Podfile.lock
+          path: mobile/ios/App/Podfile.lock
+          if-no-files-found: error
 
       - name: Install the certificate and the profile
         id: profile

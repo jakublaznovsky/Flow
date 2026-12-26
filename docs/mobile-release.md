@@ -37,8 +37,23 @@ Done when that page shows the policy with your e-mail, and two computers sync wi
 
 The iOS job only proves that the app compiles. An iPhone needs part 6.
 
+**Before you install another version on an Android phone, uninstall the Flow that is there.** Every
+test build is signed with a new throwaway key, and Android refuses to put one over another, or the
+Google Play version over a test build. Uninstalling deletes Flow's data on that phone, so:
+
+1. On the phone, open Flow's Settings and wait until it says **Synced**.
+2. Have the pairing code ready on the computer (**Settings → Sync → Show code**). If the phone has
+   no computer to sync with, save the code from the phone's own Settings first.
+3. Uninstall Flow, install the new version and enter the code. Your plans come back through sync.
+
+**After the first iOS job that succeeds**, keep the exact versions of the iPhone libraries it used:
+download the artifact **Podfile.lock**, unzip it, put the file at `mobile/ios/App/Podfile.lock` and
+commit it. Later builds then use the same versions. When a phone plugin is updated in
+`package.json`, delete the file, commit, and do this again.
+
 The Android job also runs by itself when the app changes on `main`. The iOS job runs only when you
 start it, because macOS minutes use up a private repository's free minutes ten times as fast.
+Signed builds (parts 5 and 6) are made only when the workflow runs on `main`.
 
 Done when Flow opens on an Android phone and shows "Flow syncs with your computer."
 
@@ -93,7 +108,8 @@ apps the logo of Capacitor, the tools they are built with. The stores need your 
    `src-tauri/icons`, delete those two.
 5. Commit the changed pictures.
 
-Done when a new test build shows your icon on the phone.
+Done when a new test build shows your icon on the phone (uninstall the earlier Flow first, see
+part 2).
 
 ## 5. Android signing: four secrets
 
@@ -125,9 +141,10 @@ Put `flow-upload.p12` and the password into your password manager, then delete t
 files. If you lose the key, Google can replace it as long as **Play App Signing** is on (it is
 part of creating a new app); it takes days.
 
-Run the **Mobile** workflow again.
+Run the **Mobile** workflow again, on `main`.
 
-Done when the run has an artifact **app-release.aab**. This is the file for Google Play.
+Done when the run has an artifact **app-release.aab**. GitHub delivers it as a zip file: unzip it.
+The `app-release.aab` inside is the file for Google Play.
 
 ## 6. iPhone signing: six secrets
 
@@ -143,11 +160,12 @@ MSYS_NO_PATHCONV=1 openssl req -new -newkey rsa:2048 -nodes -subj "/CN=Flow Plan
 2. Run:
    ```
    openssl x509 -inform der -in distribution.cer -out distribution.pem
-   openssl pkcs12 -export -legacy -inkey ios.key -in distribution.pem -out distribution.p12 -passout env:PW
+   openssl pkcs12 -export -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 -inkey ios.key -in distribution.pem -out distribution.p12 -passout env:PW
    base64 distribution.p12 | tr -d '\n' > distribution.txt
    ```
-   `-legacy` matters: macOS cannot read the newer format. If openssl does not know `-legacy` (on a
-   Mac), leave the word out.
+   The long options in the middle choose an older file format, because macOS cannot read the one
+   openssl makes by default. Other guides use `-legacy` for this; on Windows that often fails with
+   "unable to load provider legacy", and these options do not need it.
 
 **The profile** (says which app).
 
@@ -176,7 +194,7 @@ Keep `distribution.p12`, its password and the `.p8` file in your password manage
 rest. The certificate and the profile expire after about a year: then make new ones and replace the
 first three secrets.
 
-Run the **Mobile** workflow. The iOS job now also sends the app to TestFlight, Apple's app for test
+Run the **Mobile** workflow on `main`. The iOS job now also sends the app to TestFlight, Apple's app for test
 versions. After some minutes it appears in App Store Connect → your app → **TestFlight**. If Apple
 asks about encryption, note that Flow uses only the standard encryption of https and of the phone's
 own secure storage; answer Apple's questions on that basis.
@@ -192,10 +210,9 @@ Done when you have added yourself as an internal tester and installed Flow throu
   sellers.
 - **Price:** free, no in-app purchases, no ads.
 - **Privacy policy address:** `<your SYNC_URL>/privacy`.
-- **Screenshots:** make them on a phone with example plans, not your own. The app can also be
-  installed on an iPad, so App Store Connect asks for iPad screenshots too, although Flow has no
-  special iPad layout. To offer it for iPhone only, ask for that change before the first release:
-  iPad support cannot be taken away later.
+- **Screenshots:** make them on a phone with example plans, not your own. The iOS
+  app is for iPhone only, so no iPad screenshots are needed. iPad can be added in a later version,
+  but once released it cannot be taken away again.
 - **Sign-in for the reviewers:** there is no account. Write that "Start a new Flow" opens the app
   with nothing else needed, and that a computer joins with the code in Settings.
 - **Age:** Flow is a planner for a general audience, not for children.
@@ -296,8 +313,9 @@ computer next to them. Use test plans. Nothing here has ever been checked on a d
 
 ## 10. Release
 
-1. **Google:** Play Console → **Testing → Internal testing → Create new release**, upload
-   `app-release.aab`, and install it from the link on your phone. Then run the closed test of part 3,
+1. **Google:** Play Console → **Testing → Internal testing → Create new release** and upload
+   the unzipped `app-release.aab` (part 5). On your phone, uninstall any test build first (part 2:
+   wait for "Synced", have the code ready), then install Flow from the link and enter the code. Then run the closed test of part 3,
    and after that apply for production.
 2. **Apple:** App Store Connect → your app → version → choose the TestFlight build → **Add for
    Review**.
