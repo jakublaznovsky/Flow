@@ -1,10 +1,11 @@
 import * as Automerge from '@automerge/automerge'
 import { describe, expect, it } from 'vitest'
-import { addInboxItem } from '../model/inbox'
+import { addInboxItem, editInboxItem } from '../model/inbox'
 import { emptyFlow } from '../model/types'
 import { MemoryFileStore } from '../storage/fileStore'
 import { runFileStoreContract } from '../storage/fileStoreContract'
 import { ensureFolder, loadFlow, saveFlow } from '../storage/flowRepo'
+import { splitFrontmatter } from '../storage/frontmatter'
 import { AutomergeFileStore } from './automergeFileStore'
 import { connect } from './memoryTransport'
 import { Space } from './space'
@@ -257,5 +258,121 @@ describe('AutomergeFileStore', () => {
     await store.flush()
     expect([...cache.docs.keys()]).toEqual([`good:${P}`])
     await store.close()
+  })
+
+  describe('a synced file the phone could not read (no version of it ever parsed here)', () => {
+    /** One readable item and one that lacks its text. */
+    const HALF = '---\nitems:\n  - id: i1\n    text: Precious\n    created: 2026-12-01\n  - id: i2\n    note: No text\n---\nOld body.\n'
+
+    it('saves through saveFlow only add to it: nothing is lost, on the first and on later saves', async () => {
+      const { store, space, seen, local, cache } = await phone()
+      space.setText('inbox.md', null, HALF)
+      await ensureFolder(store)
+      const texts = new Map<string, string>()
+      let data = await loadFlow(store, today, texts)
+      expect(data.inbox.items).toEqual([])
+      for (const text of ['New', 'Newer']) {
+        const change = addInboxItem(data, text, today) // mints i1, then i2: ids the unread file already has
+        data = change.data
+        expect(await saveFlow(store, data, change.changed, texts)).toEqual([])
+      }
+      const twin = space.text('inbox.md')!
+      const { data: fm, body } = splitFrontmatter(twin)
+      const items = fm.items as Record<string, unknown>[]
+      expect(items).toHaveLength(4)
+      expect(items).toContainEqual({ id: 'i1', text: 'Precious', created: '2026-12-01' })
+      expect(items).toContainEqual({ id: 'i2', note: 'No text' })
+      expect(items.map((i) => i.text).filter(Boolean).sort()).toEqual(['New', 'Newer', 'Precious'])
+      expect(new Set(items.map((i) => i.id)).size).toBe(4)
+      expect(body).toBe('Old body.\n')
+      expect(lines(local)).toHaveLength(1)
+
+      // Editing an added item changes that item, never the one whose id it shared.
+      const edit = editInboxItem(data, data.inbox.items[0].id, 'New, edited')
+      await saveFlow(store, edit.data, edit.changed, texts)
+      expect(space.text('inbox.md')).toContain('text: Precious')
+      expect(space.text('inbox.md')).toContain('text: New, edited')
+
+      // Nothing is taken for a readable version while the twin has none.
+      await store.flush()
+      expect(await store.read('inbox.md')).toBeNull()
+      expect(cache.docs.has('good:inbox.md')).toBe(false)
+      expect(seen).toEqual([])
+    })
+
+    it('an addition that makes it parse is reported, with everything in it', async () => {
+      const { store, space, seen } = await phone()
+      space.setText(P, null, BROKEN)
+      await store.write(P, project('A', 'Mine.\n'), '')
+      expect(await store.read(P)).toBe(space.text(P))
+      expect(await store.read(P)).toContain('Notes.\n')
+      expect(await store.read(P)).toContain('Mine.\n')
+      await tick()
+      expect(seen).toEqual([[P]])
+    })
+  })
+
+  it('a failed look at the cache on start never costs the last good text', async () => {
+    const p = await phone()
+    await p.store.write(P, project('A'))
+    p.space.setText(P, project('A'), BROKEN)
+    await p.store.flush()
+    await p.store.close()
+    for (const fails of ['keys', 'load'] as const) {
+      const flaky = Object.assign(Object.create(p.cache) as MemoryDocStorage, { [fails]: async () => { throw new Error('busy') } })
+      const store = await AutomergeFileStore.open(p.space, new MemoryFileStore(), flaky, () => today)
+      if (fails === 'keys') expect(await store.read(P)).toBe(project('A'))
+      await store.read(P)
+      await store.flush()
+      await store.close()
+      const healthy = await restart({ ...p, store })
+      expect(await healthy.store.read(P)).toBe(project('A'))
+    }
+  })
+
+  it('the first good text, a twin that stops parsing and a removal reach the cache without delay', async () => {
+    const { store, space, cache } = await phone()
+    const cached = () => JSON.parse(new TextDecoder().decode(cache.docs.get(`good:${P}`))) as unknown
+    await store.write(P, project('A'))
+    await tick()
+    expect(cached()).toBe(project('A'))
+    await store.write(P, project('B'))
+    await tick()
+    expect(cached()).toBe(project('A')) // an ordinary change is batched
+    space.setText(P, project('B'), BROKEN)
+    await store.read(P)
+    await tick()
+    expect(cached()).toBe(project('B'))
+    await store.remove(P)
+    await tick()
+    expect(cached()).toBeNull()
+  })
+
+  it('flush waits for both saves and then rejects when the space could not save', async () => {
+    const docs = new MemoryDocStorage()
+    const cache = new MemoryDocStorage()
+    const slow = Object.assign(Object.create(cache) as MemoryDocStorage, {
+      save: async (k: string, b: Uint8Array) => { await tick(); await tick(); return cache.save(k, b) },
+    })
+    const failing = Object.assign(Object.create(docs) as MemoryDocStorage, { save: async () => { throw new Error('full') } })
+    const store = await AutomergeFileStore.open(await Space.open('s1', failing), new MemoryFileStore(), slow, () => today)
+    await store.write(P, project('A'))
+    await expect(store.flush()).rejects.toThrow('full')
+    expect(cache.docs.has(`good:${P}`)).toBe(true)
+  })
+
+  it('a cache problem is logged again after a save in between succeeded', async () => {
+    const cache = new MemoryDocStorage()
+    let broken = true
+    const flaky = Object.assign(Object.create(cache) as MemoryDocStorage, {
+      save: async (k: string, b: Uint8Array) => { if (broken) throw new Error('full'); return cache.save(k, b) },
+    })
+    const { store, local } = await phone(undefined, flaky)
+    for (const [title, fail, count] of [['A', true, 1], ['B', true, 1], ['C', false, 1], ['D', true, 2]] as const) {
+      broken = fail
+      await store.write(P, project(title))
+      await store.flush()
+      expect(lines(local)).toHaveLength(count)
+    }
   })
 })

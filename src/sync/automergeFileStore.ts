@@ -2,6 +2,7 @@ import type { ISODate } from '../model/types'
 import type { FileStore } from '../storage/fileStore'
 import { logIssue } from '../storage/flowRepo'
 import { mergeLocal } from './mergeLocal'
+import { mergeUnread } from './mergeUnread'
 import { isSyncedPath, parseForPath } from './paths'
 import { SCHEMA } from './protocol'
 import type { Space } from './space'
@@ -9,7 +10,10 @@ import type { DocStorage } from './storage'
 
 /** Cache key prefix of the last good text per path (`'good:' + path` → JSON string, or JSON null for none). */
 const GOOD = 'good:'
-/** Cached texts are saved this long after the first unsaved one: before the space saves its documents (1 s). */
+/**
+ * An ordinary change of a cached text is saved this long after the first unsaved one (batched). A
+ * path's first text, one now needed (its twin stopped parsing) and a removal are saved at once.
+ */
 const PERSIST_MS = 500
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
@@ -30,6 +34,8 @@ type Kind = 'write' | 'remote' | 'schema' | 'cache'
  * - A save is diffed into the twin with the rules the desktop uses (`mergeLocal`). When the result
  *   differs from the saved text (it holds changes the caller had not seen), the path is reported
  *   through `watch`, like a remote change.
+ * - A twin that does not parse and has no known good text is unread: the app shows the file as
+ *   missing. Saves then only add to it (`mergeUnread`), and never repair or replace it.
  * - Text that fails Flow's strict parser never enters the space, and nothing does while the space
  *   has a schema newer than this Flow knows. Problems go to the issue log, once per path and kind
  *   until that path succeeds again.
@@ -37,7 +43,10 @@ type Kind = 'write' | 'remote' | 'schema' | 'cache'
 export class AutomergeFileStore implements FileStore {
   /** The last text of each live path that parsed. */
   private readonly good = new Map<string, string>()
-  private readonly unsaved = new Set<string>()
+  /** Cache entries to save: a text, or null for a removed path (never for a live one). */
+  private readonly unsaved = new Map<string, string | null>()
+  /** Per unread path (see `write`): ids given in the twin to items the app made. */
+  private readonly renamed = new Map<string, Map<string, string>>()
   private timer: ReturnType<typeof setTimeout> | null = null
   private persisting: Promise<void> = Promise.resolve()
   private readonly watchers = new Set<(paths: string[]) => void>()
@@ -85,15 +94,18 @@ export class AutomergeFileStore implements FileStore {
     try {
       parseForPath(path, text, this.today())
       const twin = this.space.text(path)
-      if (base === undefined && twin !== null && this.current(path) === null) {
-        // The caller read "missing" and starts the file afresh (`ensureFolder`): that must not wipe
-        // what another device wrote. A user's edit comes with a base, and repairs the twin.
-        throw new Error('the synced version does not parse')
+      if (twin !== null && this.current(path) === null) { // unread; `current` has logged it
+        // Without a base the caller starts the file afresh because it seems missing (`ensureFolder`).
+        if (base === undefined) return
+        const renamed = this.renamed.get(path) ?? new Map<string, string>()
+        this.renamed.set(path, renamed)
+        mergeUnread(this.space, path, base, text, renamed)
+      } else {
+        // Not live and not removed: the document may have arrived before its index entry, so the
+        // text is added to it ('') instead of replacing it (null).
+        const before = base ?? twin ?? (this.space.removedText(path) === null ? '' : null)
+        mergeLocal(this.space, path, before, text, this.today())
       }
-      // Not live and not removed: the document may have arrived before its index entry, so the text
-      // is added to it ('') instead of replacing it (null).
-      const before = base ?? twin ?? (this.space.removedText(path) === null ? '' : null)
-      mergeLocal(this.space, path, before, text, this.today())
       this.logged.delete(`${path}\0write`)
     } catch (e) {
       await this.logOnce(path, 'write', `not saved: ${reasonOf(e)}`)
@@ -122,9 +134,10 @@ export class AutomergeFileStore implements FileStore {
     return () => { this.watchers.delete(onChange) }
   }
 
-  /** Save the space's documents and the cached texts now. Rejects when a document could not be saved. */
+  /** Save the space's documents and the cached texts now; rejects, after both, when a document could not be saved. */
   async flush(): Promise<void> {
-    await Promise.all([this.persist(), this.space.flush()])
+    const [docs] = await Promise.allSettled([this.space.flush(), this.persist()]) // `persist` never rejects
+    if (docs.status === 'rejected') throw docs.reason
   }
 
   /** Stop listening and save the cached texts. The space stays open (its owner closes it). */
@@ -150,18 +163,16 @@ export class AutomergeFileStore implements FileStore {
       await this.logCache(e)
     }
     for (const path of this.space.paths()) {
-      const cached = keys.has(GOOD + path)
-      const shown = this.current(path)
-      if (!cached) continue
-      this.unsaved.delete(path) // before any await: the save timer must not replace the entry
-      if (shown === null) {
-        try {
-          const bytes = await this.cache.load(GOOD + path)
-          const v: unknown = bytes ? JSON.parse(decoder.decode(bytes)) : null
-          if (typeof v === 'string') this.good.set(path, v)
-        } catch (e) {
-          await this.logCache(e)
-        }
+      if (this.current(path) !== null) {
+        if (keys.has(GOOD + path)) this.unsaved.delete(path)
+        continue
+      }
+      try {
+        const bytes = await this.cache.load(GOOD + path) // also when `keys` failed or lacks it
+        const v: unknown = bytes ? JSON.parse(decoder.decode(bytes)) : null
+        if (typeof v === 'string') this.good.set(path, v)
+      } catch (e) {
+        await this.logCache(e)
       }
     }
   }
@@ -171,8 +182,9 @@ export class AutomergeFileStore implements FileStore {
     const text = this.space.text(path)
     const last = this.good.get(path) ?? null
     if (text === null) {
-      if (this.good.delete(path)) this.touch(path)
+      if (this.good.delete(path)) this.touch(path, null, true)
       this.logged.delete(`${path}\0remote`)
+      this.renamed.delete(path)
       return null
     }
     if (text !== last) {
@@ -180,15 +192,16 @@ export class AutomergeFileStore implements FileStore {
         parseForPath(path, text, this.today())
       } catch (e) {
         if (!this.logged.has(`${path}\0remote`)) {
-          this.touch(path) // from here on the cache is needed: save what it should hold
-          void this.logOnce(path, 'remote', `the synced version does not parse; the last good one is shown (${reasonOf(e)})`)
+          if (last !== null) this.touch(path, last, true) // from here on the cache is needed
+          void this.logOnce(path, 'remote', `the synced version does not parse, the last one that did is shown if there is one (${reasonOf(e)})`)
         }
         return last
       }
       this.good.set(path, text)
-      this.touch(path)
+      this.touch(path, text, last === null)
     }
     this.logged.delete(`${path}\0remote`)
+    this.renamed.delete(path)
     return text
   }
 
@@ -202,9 +215,10 @@ export class AutomergeFileStore implements FileStore {
     for (const cb of [...this.watchers]) cb(paths)
   }
 
-  private touch(path: string): void {
-    this.unsaved.add(path)
-    if (!this.timer) this.timer = setTimeout(() => { void this.persist() }, PERSIST_MS)
+  private touch(path: string, text: string | null, now: boolean): void {
+    this.unsaved.set(path, text)
+    if (now) void this.persist()
+    else if (!this.timer) this.timer = setTimeout(() => { void this.persist() }, PERSIST_MS)
   }
 
   /** Save the unsaved texts (after any save already running); a failure is logged and kept for the next one. */
@@ -212,16 +226,20 @@ export class AutomergeFileStore implements FileStore {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
     this.persisting = this.persisting.then(async () => {
-      const paths = [...this.unsaved]
+      const entries = [...this.unsaved]
+      if (entries.length === 0) return
       this.unsaved.clear()
-      await Promise.all(paths.map(async (path) => {
+      let failed = false
+      await Promise.all(entries.map(async ([path, text]) => {
         try {
-          await this.cache.save(GOOD + path, encoder.encode(JSON.stringify(this.good.get(path) ?? null)))
+          await this.cache.save(GOOD + path, encoder.encode(JSON.stringify(text)))
         } catch (e) {
-          this.unsaved.add(path)
+          failed = true
+          if (!this.unsaved.has(path)) this.unsaved.set(path, text) // unless a newer one came meanwhile
           await this.logCache(e)
         }
       }))
+      if (!failed) this.logged.delete('sync\0cache')
     })
     return this.persisting
   }
