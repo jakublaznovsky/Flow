@@ -1,7 +1,7 @@
 import type { ISODate } from '../model/types'
 import type { FileStore } from '../storage/fileStore'
 import { logIssue, moveToDeleted } from '../storage/flowRepo'
-import { splitFrontmatter } from '../storage/frontmatter'
+import { mergeLocal } from './mergeLocal'
 import { isSyncedPath, parseForPath } from './paths'
 import { SCHEMA } from './protocol'
 import type { Space } from './space'
@@ -254,21 +254,12 @@ export class SyncedFileStore implements FileStore {
   }
 
   /**
-   * `setText(path, before, text)`. If the merged twin then fails to parse (an invalid remote field
-   * the diff did not touch, §13.5), it is repaired from the saved text's frontmatter and the merged
-   * body, so the other side's body edits survive; only if that still fails is `text` taken whole.
-   * False (logged once) when the space refuses the text, e.g. an integer beyond the safe range.
+   * `mergeLocal` (diff, and §13.5 repair of a merged twin that does not parse). False (logged
+   * once) when the space refuses the text, e.g. an integer beyond the safe range.
    */
   private async applyLocal(path: string, before: string | null, text: string): Promise<boolean> {
     try {
-      this.space.setText(path, before, text)
-      const merged = this.space.text(path)
-      if (merged !== null && !this.parsesQuietly(path, merged)) {
-        const repaired = withBodyOf(text, merged)
-        if (repaired !== null) this.space.setText(path, merged, repaired)
-        const now = this.space.text(path)
-        if (now !== null && !this.parsesQuietly(path, now)) this.space.setText(path, now, text)
-      }
+      mergeLocal(this.space, path, before, text, this.today())
       this.logged.delete(`${path}\0apply`)
       return true
     } catch (e) {
@@ -418,15 +409,6 @@ export class SyncedFileStore implements FileStore {
     return this.space.schema() > SCHEMA
   }
 
-  private parsesQuietly(path: string, text: string): boolean {
-    try {
-      parseForPath(path, text, this.today())
-      return true
-    } catch {
-      return false
-    }
-  }
-
   /** Flow's strict parser accepts `text`; otherwise one log line (per path and kind). */
   private async parses(path: string, text: string, kind: 'disk' | 'remote'): Promise<boolean> {
     try {
@@ -445,15 +427,5 @@ export class SyncedFileStore implements FileStore {
     if (this.logged.has(key)) return
     this.logged.add(key)
     await logIssue(this.inner, 'sync', path === 'sync' ? reason : `${path}: ${reason}`)
-  }
-}
-
-/** `text` (which parses) with its body replaced by `other`'s body; null when `other` cannot be split. */
-function withBodyOf(text: string, other: string): string | null {
-  try {
-    const own = splitFrontmatter(text).body
-    return text.slice(0, text.length - own.length) + splitFrontmatter(other).body
-  } catch {
-    return null
   }
 }
