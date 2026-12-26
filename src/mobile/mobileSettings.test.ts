@@ -2,6 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { FakePrefs, FakeSecure } from './fakes'
 import { MobileSettings } from './mobileSettings'
 
+/** The Preferences of an app that has been opened before. */
+async function installed(): Promise<FakePrefs> {
+  const prefs = new FakePrefs()
+  await MobileSettings.open(prefs, new FakeSecure())
+  return prefs
+}
+
 describe('MobileSettings', () => {
   it('keeps settings after reopening', async () => {
     const prefs = new FakePrefs()
@@ -27,12 +34,13 @@ describe('MobileSettings', () => {
   it('null or undefined removes a setting', async () => {
     const prefs = new FakePrefs()
     const s = await MobileSettings.open(prefs, new FakeSecure())
+    const before = prefs.values.size
     await s.set('a', 1)
     await s.set('b', 2)
     await s.set('a', null)
     await s.set('b', undefined)
     expect(await s.get('a')).toBeUndefined()
-    expect(prefs.values.size).toBe(0)
+    expect(prefs.values.size).toBe(before)
   })
 
   it('a value that is not JSON is left out; the others load', async () => {
@@ -88,7 +96,7 @@ describe('MobileSettings', () => {
     })
 
     it('unreadable: the settings still open, get rejects (not "no code") and tries again', async () => {
-      const prefs = new FakePrefs()
+      const prefs = await installed()
       prefs.values.set('theme', '"dark"')
       const secure = new FakeSecure()
       secure.values.set('syncCode', 'flow1.a.b')
@@ -108,6 +116,87 @@ describe('MobileSettings', () => {
       secure.setItem = async () => { throw new Error('keystore busy') }
       await expect(s.set('syncCode', 'flow1.c.d')).rejects.toThrow('keystore busy')
       expect(await s.get('syncCode')).toBe('flow1.a.b')
+    })
+
+    it('stored as "none" (iOS says so for a failed read too): each get looks again', async () => {
+      const secure = new FakeSecure()
+      const s = await MobileSettings.open(await installed(), secure)
+      expect(await s.get('syncCode')).toBeUndefined()
+      secure.values.set('syncCode', 'flow1.a.b')
+      expect(await s.get('syncCode')).toBe('flow1.a.b')
+    })
+
+    it('removed by set: get does not look again', async () => {
+      const secure = new FakeSecure()
+      const s = await MobileSettings.open(await installed(), secure)
+      await s.set('syncCode', null)
+      secure.getItem = async () => { throw new Error('read') }
+      expect(await s.get('syncCode')).toBeUndefined()
+    })
+  })
+
+  describe('first open after an install (the iOS Keychain outlives the app)', () => {
+    function left(): FakeSecure {
+      const secure = new FakeSecure()
+      secure.values.set('syncCode', 'flow1.old.b')
+      return secure
+    }
+
+    it('removes a code left by an earlier install, once', async () => {
+      const prefs = new FakePrefs()
+      const secure = left()
+      const s = await MobileSettings.open(prefs, secure)
+      expect(await s.get('syncCode')).toBeUndefined()
+      expect(secure.values.size).toBe(0)
+      expect(prefs.values.size).toBe(1)
+      for (const key of prefs.values.keys()) {
+        expect(await s.get(key)).toBeUndefined() // the marker is not a setting
+        expect(await (await MobileSettings.open(prefs, secure)).get(key)).toBeUndefined()
+      }
+      await s.set('syncCode', 'flow1.new.b')
+      expect(await (await MobileSettings.open(prefs, secure)).get('syncCode')).toBe('flow1.new.b')
+    })
+
+    it('a failed removal: the old code is not returned, and the next open tries again', async () => {
+      const prefs = new FakePrefs()
+      const secure = left()
+      const removeItem = secure.removeItem
+      secure.removeItem = async () => { throw new Error('keystore busy') }
+      const s = await MobileSettings.open(prefs, secure)
+      expect(await s.get('syncCode')).toBeUndefined()
+      expect(prefs.values.size).toBe(0)
+      secure.removeItem = removeItem
+      expect(await (await MobileSettings.open(prefs, secure)).get('syncCode')).toBeUndefined()
+      expect(secure.values.size).toBe(0)
+    })
+
+    it('a code set after a failed removal is kept by the next open', async () => {
+      const prefs = new FakePrefs()
+      const secure = left()
+      const removeItem = secure.removeItem
+      secure.removeItem = async () => { throw new Error('keystore busy') }
+      const s = await MobileSettings.open(prefs, secure)
+      await s.set('syncCode', 'flow1.new.b')
+      secure.removeItem = removeItem
+      expect(await (await MobileSettings.open(prefs, secure)).get('syncCode')).toBe('flow1.new.b')
+    })
+
+    it('a code that fails to save after a failed removal does not bring the old one back', async () => {
+      const secure = left()
+      secure.removeItem = async () => { throw new Error('keystore busy') }
+      secure.setItem = async () => { throw new Error('keystore busy') }
+      const s = await MobileSettings.open(new FakePrefs(), secure)
+      await expect(s.set('syncCode', 'flow1.new.b')).rejects.toThrow('keystore busy')
+      expect(await s.get('syncCode')).toBeUndefined()
+    })
+
+    it('Preferences that cannot be listed reject and are not taken for a new install', async () => {
+      const prefs = new FakePrefs()
+      prefs.keys = async () => { throw new Error('no preferences') }
+      const secure = left()
+      await expect(MobileSettings.open(prefs, secure)).rejects.toThrow('no preferences')
+      expect(secure.values.get('syncCode')).toBe('flow1.old.b')
+      expect(prefs.values.size).toBe(0)
     })
   })
 })

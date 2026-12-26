@@ -12,7 +12,7 @@ const directory = Directory.Data
 
 /** Android and iOS reject with these codes (messages differ); the browser version has only a message. */
 const isMissing = (e: unknown) =>
-  codeOf(e) === 'OS-PLUG-FILE-0008' || (codeOf(e) === undefined && /^(File|Folder) does not exist\.$/.test(messageOf(e)))
+  codeOf(e) === 'OS-PLUG-FILE-0008' || (codeOf(e) === undefined && /^(File|Folder|Entry) does not exist\.$/.test(messageOf(e)))
 const isExisting = (e: unknown) =>
   codeOf(e) === 'OS-PLUG-FILE-0010' || (codeOf(e) === undefined && messageOf(e) === 'Current directory does already exist.')
 const codeOf = (e: unknown) => (e as { code?: string } | null)?.code
@@ -27,7 +27,11 @@ export const isReserved = (path: string) => path.endsWith(TMP) || path.endsWith(
  *
  * The plugin's `rename` is not atomic: on Android and iOS it deletes the target, then moves. So a
  * write goes `x.tmp` → `x.new` → `x`, and a read takes `x.new` first. If the app is killed at any
- * point, `x` or a complete `x.new` is there, and an incomplete file only ever has the name `x.tmp`.
+ * point, `x` or a complete `x.new` is there. A write first finishes an earlier one that stopped at
+ * `x.new`, which may be the only complete copy.
+ *
+ * Not covered: where Android's own rename fails, its library copies the file instead, and a kill
+ * during a copy to `x.new` leaves it incomplete. Within one folder that rename is not expected to fail.
  *
  * Work on one path runs in call order. A listing runs alone, because the plugin fails or leaves
  * files out when they are renamed meanwhile. Only a missing file reads as null; any other error rejects.
@@ -62,7 +66,7 @@ export class NativeFiles {
 
   remove(path: string): Promise<void> {
     return this.onPath(path, async () => {
-      for (const p of [path + NEW, path]) {
+      for (const p of [path + NEW, path, path + TMP]) {
         await this.fs.deleteFile({ path: this.full(p), directory }).catch((e) => { if (!isMissing(e)) throw e })
       }
     })
@@ -101,7 +105,7 @@ export class NativeFiles {
   private async readNow(path: string, encoding?: Encoding): Promise<string | null> {
     const pending = await this.readFile(path + NEW, encoding)
     if (pending === null) return this.readFile(path, encoding)
-    // Finish the interrupted write, so that the next one cannot lose it. If it fails, `x.new` stays.
+    // Finish the interrupted write. If that fails, `x.new` stays and is read again.
     await this.rename(path + NEW, path).catch(() => {})
     return pending
   }
@@ -119,6 +123,7 @@ export class NativeFiles {
     const full = this.full(path)
     await this.makeDir(full.slice(0, full.lastIndexOf('/')))
     await this.fs.writeFile({ path: full + TMP, data, directory, encoding })
+    await this.rename(path + NEW, path).catch((e) => { if (!isMissing(e)) throw e })
     await this.rename(path + TMP, path + NEW)
     await this.rename(path + NEW, path)
   }

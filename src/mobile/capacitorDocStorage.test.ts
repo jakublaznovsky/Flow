@@ -142,6 +142,52 @@ describe('CapacitorDocStorage', () => {
     expect(n).toBeGreaterThan(5)
   })
 
+  it('killed again in the next save, with no load in between: still a complete document', async () => {
+    const NEWEST = new Uint8Array([6])
+    const fs = new FakeFs()
+    await new CapacitorDocStorage('s1', fs).save('index', OLD)
+    fs.onStep = (step) => { if (step === 'move sync/s1/k-index.bin.new') throw new Error('killed') }
+    await expect(new CapacitorDocStorage('s1', fs).save('index', NEW)).rejects.toThrow('killed')
+    let n = 1
+    for (let killed = true; killed; n++) {
+      const second = await killedSave(fs.restarted(), n, NEWEST)
+      killed = second.killed
+      const doc = await new CapacitorDocStorage('s1', second.disk).load('index')
+      expect([NEW, NEWEST]).toContainEqual(doc)
+      if (!killed) expect(doc).toEqual(NEWEST)
+    }
+    expect(n).toBeGreaterThan(5)
+  })
+
+  it('the final move fails once, then the retry in the same session is killed: still a complete document', async () => {
+    const NEWEST = new Uint8Array([6])
+    let n = 1
+    for (let killed = true; killed; n++) {
+      const fs = new FakeFs()
+      const s = new CapacitorDocStorage('s1', fs)
+      await s.save('index', OLD)
+      fs.onStep = (step) => { if (step === 'move sync/s1/k-index.bin.new') throw pluginError('0013', 'I/O error') }
+      await expect(s.save('index', NEW)).rejects.toThrow('I/O error')
+      let steps = 0
+      fs.onStep = () => { if (++steps >= n) throw new Error('killed') }
+      killed = await s.save('index', NEWEST).then(() => false, () => true)
+      const doc = await new CapacitorDocStorage('s1', fs.restarted()).load('index')
+      expect([NEW, NEWEST]).toContainEqual(doc)
+      if (!killed) expect(doc).toEqual(NEWEST)
+    }
+    expect(n).toBeGreaterThan(5)
+  })
+
+  it('a save rejects, and keeps the unfinished one, when that one cannot be put in place', async () => {
+    const fs = new FakeFs()
+    const s = new CapacitorDocStorage('s1', fs)
+    await s.save('index', OLD)
+    fs.onStep = (step) => { if (step === 'move sync/s1/k-index.bin.new') throw pluginError('0013', 'I/O error') }
+    await expect(s.save('index', NEW)).rejects.toThrow('I/O error')
+    await expect(s.save('index', new Uint8Array([6]))).rejects.toThrow('I/O error')
+    expect(await new CapacitorDocStorage('s1', fs.restarted()).load('index')).toEqual(NEW)
+  })
+
   it('killed during the first save of a document: missing or complete', async () => {
     for (let n = 1, killed = true; killed; n++) {
       const r = await killedSave(new FakeFs(), n, NEW)

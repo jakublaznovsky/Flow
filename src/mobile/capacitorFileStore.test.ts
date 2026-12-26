@@ -58,6 +58,17 @@ describe('CapacitorFileStore', () => {
     expect(await s.list('')).toEqual([])
   })
 
+  it('remove also deletes what an incomplete write left', async () => {
+    const fs = new FakeFs()
+    const s = new CapacitorFileStore('local', fs)
+    await s.write('a.md', 'old')
+    fs.onStep = (step) => { if (step.startsWith('fill')) throw pluginError('0013', 'disk full') }
+    await expect(s.write('a.md', 'new')).rejects.toThrow('disk full')
+    fs.onStep = () => {}
+    await s.remove('a.md')
+    expect(fs.files.size).toBe(0)
+  })
+
   it('a remove that fails rejects', async () => {
     const fs = new FakeFs()
     const s = new CapacitorFileStore('local', fs)
