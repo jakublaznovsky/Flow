@@ -8,6 +8,11 @@ const config: CapacitorConfig = {
   appId: 'com.flowplanner.app',
   appName: 'Flow',
   webDir: '../dist-mobile',
+  android: {
+    // The oldest WebView the app is built for: Vite's default target, and the CSS uses color-mix()
+    // (both Chrome 111). An older one gets an error in Logcat; Google Play updates WebView by itself.
+    minWebViewVersion: 111,
+  },
   // The plugins are dependencies of the root package.json, where the CLI does not look for them.
   includePlugins: [
     '@aparajita/capacitor-secure-storage',

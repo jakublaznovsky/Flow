@@ -15,15 +15,20 @@ const page: Plugin = {
     order: 'post',
     handler(_options, bundle) {
       const html = bundle['mobile.html']
-      if (html) html.fileName = 'index.html'
+      // Without index.html `cap sync` has nothing to copy: fail here, where the cause is clear.
+      if (!html) this.error('mobile.html is not in the build, so dist-mobile would have no index.html')
+      html.fileName = 'index.html'
     },
   },
 }
 
 /** The phone app: the desktop's build (Automerge alias, version, sync URL check) with its own page, folder and port. */
-export default mergeConfig(desktop, {
+const config = mergeConfig(desktop, {
   plugins: [page],
   server: { port: 1421 },
-  optimizeDeps: { entries: ['mobile.html'] },
   build: { outDir: 'dist-mobile', rolldownOptions: { input: 'mobile.html' } },
 })
+// `mergeConfig` would add to the desktop's list, and the dev server would scan both apps.
+config.optimizeDeps.entries = ['mobile.html']
+
+export default config
