@@ -11,6 +11,9 @@ let ipCounter = 0
 /** Each test uses its own client IP so the POST /spaces rate limit only bites where tested. */
 const freshIp = () => `203.0.113.${++ipCounter}`
 
+/** Time limit of the tests with documents of several MB: above the waits in them, which Vitest's 5 s would cut short. */
+const BIG_DOC_MS = 60_000
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 async function until(cond: () => boolean, what: string, ms = 5000): Promise<void> {
@@ -116,6 +119,14 @@ class Client {
     const [state, msg] = Automerge.generateSyncMessage(this.docs.get(doc)!, this.states.get(doc) ?? Automerge.initSyncState())
     this.states.set(doc, state)
     if (msg) this.sendRaw(encode({ t: 'sync', doc, msg: toBase64(msg) }))
+  }
+
+  /**
+   * The entries of `doc` this peer has. A document appears in `docs` before its content: the first
+   * sync message only announces the sender's heads, the changes come in a later one.
+   */
+  items(doc: string): unknown[] {
+    return (this.docs.get(doc)?.items as unknown[] | undefined) ?? []
   }
 
   close(): void {
@@ -289,7 +300,7 @@ describe('sync', () => {
     await until(() => c.docs.get('f:notes.md')?.blob instanceof Uint8Array, 'reloaded after eviction', 15000)
     expect((c.docs.get('f:notes.md')!.blob as Uint8Array).length).toBe(blob.length)
     c.close()
-  })
+  }, BIG_DOC_MS)
 
   it('refuses a doc over 5 MB: not stored, not relayed', async () => {
     const id = await createSpace('k')
@@ -308,7 +319,7 @@ describe('sync', () => {
     await until(() => c.docs.has('f:inbox.md'), 'c catches up')
     expect(c.docs.has('f:notes.md')).toBe(false)
     c.close()
-  })
+  }, BIG_DOC_MS)
 
   it('skips a stored doc that does not load and keeps serving the others', async () => {
     const id = await createSpace('k')
@@ -316,7 +327,7 @@ describe('sync', () => {
     a.change('f:inbox.md', (d) => { (d.items as unknown[]).push('good') })
     a.change('f:notes.md', (d) => { (d.items as unknown[]).push('soon corrupt') })
     const b = await Client.joined(id, 'k')
-    await until(() => b.docs.has('f:inbox.md') && b.docs.has('f:notes.md'), 'b gets both')
+    await until(() => b.items('f:inbox.md').length === 1 && b.items('f:notes.md').length === 1, 'b gets both')
     a.close()
     b.close()
     const stub = stubOf(id)
@@ -325,12 +336,12 @@ describe('sync', () => {
     })
     await evictDurableObject(stub, { webSockets: 'close' })
     const c = await Client.joined(id, 'k')
-    await until(() => c.docs.has('f:inbox.md'), 'c gets the good doc')
+    await until(() => c.items('f:inbox.md').length === 1, 'c gets the good doc')
     expect(c.docs.has('f:notes.md')).toBe(false)
     c.change('f:notes.md', (d) => { (d.items as unknown[]).push('ignored') }) // not accepted, not overwritten
     c.change('f:inbox.md', (d) => { (d.items as unknown[]).push('still syncing') })
     const d = await Client.joined(id, 'k')
-    await until(() => (d.docs.get('f:inbox.md')?.items as unknown[] | undefined)?.length === 2, 'd gets the edit')
+    await until(() => d.items('f:inbox.md').length === 2, 'd gets the edit')
     expect(d.docs.has('f:notes.md')).toBe(false)
     const stored = await runInDurableObject(stub, (_obj, state) =>
       [...new Uint8Array(state.storage.sql.exec<{ bytes: ArrayBuffer }>('SELECT bytes FROM docs WHERE key = ?', 'f:notes.md').one().bytes)])
