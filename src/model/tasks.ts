@@ -34,12 +34,16 @@ function planOn(day: Day, ref: string) {
   if (!day.planned.includes(ref)) day.planned.push(ref)
 }
 
-export function addTask(d: FlowData, slug: string, title: string, status: 'todo' | 'today', today: ISODate): Change {
+/** `ref`: the new task's. Read it here: asking for the next id again gives another one while syncing. */
+export function addTask(
+  d: FlowData, slug: string, title: string, status: 'todo' | 'today', today: ISODate,
+): Change & { ref?: string } {
   const src = d.projects[slug]
   const clean = title.trim()
   if (!src || !clean) return noChange(d)
   const project = structuredClone(src)
   const id = nextTaskIdFor(d, slug)
+  const ref = `${slug}/${id}`
   const task: Task = { id, title: clean, status, created: today, extra: {} }
   project.tasks.push(task)
   const days: Record<ISODate, Day> = {}
@@ -47,11 +51,11 @@ export function addTask(d: FlowData, slug: string, title: string, status: 'todo'
   if (status === 'today') {
     task.planned = today
     const day = cloneDay(d, today)
-    planOn(day, `${slug}/${id}`)
+    planOn(day, ref)
     days[today] = day
     changed.push(dayPath(today))
   }
-  return { data: withParts(d, project, days), changed }
+  return { data: withParts(d, project, days), changed, ref }
 }
 
 export function editTask(

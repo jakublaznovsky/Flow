@@ -7,12 +7,14 @@ import { addTask, deleteTask, findTask, moveTask } from './tasks'
 
 const noChange = (d: FlowData): Change => ({ data: d, changed: [] })
 
-export function addInboxItem(d: FlowData, text: string, today: ISODate): Change {
+/** `id`: the new item's (see `addTask`). */
+export function addInboxItem(d: FlowData, text: string, today: ISODate): Change & { id?: string } {
   const clean = text.trim()
   if (!clean) return noChange(d)
   const inbox = structuredClone(d.inbox)
-  inbox.items.push({ id: nextInboxIdFor(d), text: clean, created: today, extra: {} })
-  return { data: { ...d, inbox }, changed: [INBOX_PATH] }
+  const id = nextInboxIdFor(d)
+  inbox.items.push({ id, text: clean, created: today, extra: {} })
+  return { data: { ...d, inbox }, changed: [INBOX_PATH], id }
 }
 
 export function editInboxItem(d: FlowData, id: string, text: string): Change {
@@ -34,23 +36,22 @@ export function deleteInboxItem(d: FlowData, id: string): Change {
 /**
  * Turn a Parking lot item into a task in `slug`: in To do, in Today (planned today), or done
  * today (added, then completed in the same change). Never writes half a move: nothing changes
- * when inbox.md, the project file or (Today/Done) today's day file failed to parse.
+ * when inbox.md, the project file or (Today/Done) today's day file failed to parse. `ref`: the new task's.
  */
 export function promoteInboxItem(
   d: FlowData, id: string, slug: string, to: 'todo' | 'today' | 'done', today: ISODate,
-): Change {
+): Change & { ref?: string } {
   const item = d.inbox.items.find((i) => i.id === id)
   if (!item || !d.projects[slug]) return noChange(d)
   const writes = [INBOX_PATH, projectPath(slug), ...(to === 'todo' ? [] : [dayPath(today)])]
   if (writes.some((p) => d.skipped.includes(p))) return noChange(d)
-  let added = addTask(d, slug, item.text, to === 'today' ? 'today' : 'todo', today)
-  if (added.changed.length === 0) return noChange(d)
-  // The id is read back: while syncing, asking for the next id twice gives two different ones.
-  if (to === 'done') added = moveTask(added.data, `${slug}/${added.data.projects[slug].tasks.at(-1)!.id}`, 'done', today)
-  if (added.changed.length === 0) return noChange(d)
+  const { ref, ...added } = addTask(d, slug, item.text, to === 'today' ? 'today' : 'todo', today)
+  if (!ref) return noChange(d)
+  const placed = to === 'done' ? moveTask(added.data, ref, 'done', today) : added
+  if (placed.changed.length === 0) return noChange(d)
   const inbox = structuredClone(d.inbox)
   inbox.items = inbox.items.filter((i) => i.id !== id)
-  return { data: { ...added.data, inbox }, changed: writes }
+  return { data: { ...placed.data, inbox }, changed: writes, ref }
 }
 
 /** Where an inbox item can be promoted to (Tomorrow = To do planned for tomorrow; Done = done today). */
@@ -66,8 +67,8 @@ export function promoteToProject(
   const base = 'create' in target ? createProject(d, target.create, today) : { data: d, changed: [], slug: target.slug }
   const { slug } = base
   const promoted = promoteInboxItem(base.data, id, slug, to === 'tomorrow' ? 'todo' : to, today)
-  if (promoted.changed.length === 0) return noChange(d)
-  const ref = `${slug}/${promoted.data.projects[slug].tasks.at(-1)!.id}`
+  const { ref } = promoted
+  if (!ref) return noChange(d)
   // Tomorrow: the new To do task is planned for the next day in the same change.
   const planned = to === 'tomorrow' ? scheduleTask(promoted.data, ref, addDays(today, 1), today) : { data: promoted.data, changed: [] }
   return { data: planned.data, changed: [...new Set([...base.changed, ...promoted.changed, ...planned.changed])], added: { slug, ref } }
@@ -112,10 +113,9 @@ export function reopenLooseDone(d: FlowData, ref: string, today: ISODate, nth = 
   const writes = [INBOX_PATH, dayPath(today)]
   if (at === undefined || writes.some((p) => d.skipped.includes(p))) return noChange(d)
   const entry = entries[at]
-  const itemId = nextInboxIdFor(d)
   const added = addInboxItem(d, entry.title, today)
   if (added.changed.length === 0) return noChange(d)
-  const item = added.data.inbox.items.find((i) => i.id === itemId)
+  const item = added.data.inbox.items.find((i) => i.id === added.id)
   if (item) {
     const { created, ...extra } = structuredClone(entry.extra)
     if (typeof created === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(created)) item.created = created
@@ -143,10 +143,9 @@ export function parkTask(d: FlowData, ref: string, today: ISODate): Change & { i
   if (planned) details.push(`planned: ${planned}`)
   const text = task.title + (details.length > 0 ? ` — ${details.join('; ')}` : '')
   const removed = deleteTask(d, ref)
-  const itemId = nextInboxIdFor(d)
   const added = addInboxItem(removed.data, text, today)
   // Unknown task fields travel with the item (preserved on write).
-  const item = added.data.inbox.items.find((i) => i.id === itemId)
+  const item = added.data.inbox.items.find((i) => i.id === added.id)
   if (item) item.extra = structuredClone(task.extra)
-  return { data: added.data, changed: [projectPath(found.project.slug), INBOX_PATH], itemId }
+  return { data: added.data, changed: [projectPath(found.project.slug), INBOX_PATH], itemId: added.id }
 }

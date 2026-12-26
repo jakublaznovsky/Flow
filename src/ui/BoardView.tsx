@@ -9,7 +9,6 @@ import { addStep, deleteStep, editStep, toggleStep } from '../model/steps'
 import { scheduleTask } from '../model/schedule'
 import { addTask, changeTaskProject, deleteTask, editTask, moveTask } from '../model/tasks'
 import { addDays } from '../model/dates'
-import { nextTaskIdFor } from '../model/ids'
 import type { Change, ISODate } from '../model/types'
 import AddCard from './AddCard'
 import Card, { CardPreview } from './Card'
@@ -101,10 +100,9 @@ export default function BoardView({ flow, query, picker, pickerLabel = 'Move to 
     remember(slug)
     const date = column === 'tomorrow' ? addDays(today, 1) : scheduled
     apply((d): Change => {
-      const ref = `${slug}/${nextTaskIdFor(d, slug)}`
       const added = addTask(d, slug, title, column === 'today' ? 'today' : 'todo', today)
-      if (!date || added.changed.length === 0) return added
-      const planned = scheduleTask(added.data, ref, date, today)
+      if (!date || !added.ref) return added
+      const planned = scheduleTask(added.data, added.ref, date, today)
       return { data: planned.data, changed: [...new Set([...added.changed, ...planned.changed])] }
     })
   }

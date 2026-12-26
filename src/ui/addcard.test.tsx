@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import App from '../App'
+import { configureIdSuffix, randomIdSuffix } from '../model/ids'
 import { MemoryFileStore } from '../storage/fileStore'
 import { MemorySettings } from './settings'
 
@@ -87,5 +88,20 @@ describe('Plan for in the add form', () => {
     fireEvent.change(col('To do').getByLabelText('Plan for'), { target: { value: '2026-11-09' } })
     await user.click(screen.getByRole('heading', { name: 'Parking lot' }))
     expect(col('To do').getByLabelText('Plan for')).toHaveValue('2026-11-09')
+  })
+})
+
+describe('while syncing (ids with a random suffix)', () => {
+  it('a task added in Tomorrow gets its date', async () => {
+    configureIdSuffix(randomIdSuffix)
+    try {
+      const { store, user } = await setup()
+      await user.click(screen.getByRole('button', { name: 'Add to Tomorrow' }))
+      await user.type(col('Tomorrow').getByRole('textbox', { name: 'New task' }), 'Pack a bag{Enter}')
+      expect(col('Tomorrow').getByText('Pack a bag')).toBeInTheDocument()
+      await waitFor(() => expect(Object.values(store.files).join()).toMatch(/title: Pack a bag[^]*scheduled: "?2026-11-04/))
+    } finally {
+      configureIdSuffix(null)
+    }
   })
 })

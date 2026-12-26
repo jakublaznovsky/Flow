@@ -1,5 +1,4 @@
 import { addDays } from './dates'
-import { nextTaskIdFor } from './ids'
 import { scheduleTask } from './schedule'
 import { addStep } from './steps'
 import { addTask, findTask } from './tasks'
@@ -38,11 +37,11 @@ export function planSuggestions(
     const wanted = s.project.trim().toLowerCase()
     const slug = active.find((p) => p.title.trim().toLowerCase() === wanted)?.slug
       ?? (preferred && data.projects[preferred]?.status === 'active' ? preferred : active[0].slug)
-    const ref = `${slug}/${nextTaskIdFor(data, slug)}`
-    if (!step(addTask(data, slug, s.title, 'todo', today))) { added.push(false); continue }
+    const task = addTask(data, slug, s.title, 'todo', today)
+    if (!step(task) || !task.ref) { added.push(false); continue }
     // Claude's first step becomes the first checklist step (cards no longer show `first_step`).
-    step(addStep(data, ref, s.first_step ?? ''))
-    step(scheduleTask(data, ref, tomorrow, today))
+    step(addStep(data, task.ref, s.first_step ?? ''))
+    step(scheduleTask(data, task.ref, tomorrow, today))
     added.push(true)
   }
   return { data, changed, added }

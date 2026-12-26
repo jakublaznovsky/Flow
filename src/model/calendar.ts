@@ -121,10 +121,9 @@ export function dedupeCalendarIds(d: FlowData, renameFirst: string[] = []): Flow
   }
   if (dupes.length === 0) return d
   const calendar = { ...d.calendar }
-  let next = Number(nextCalendarId(d).slice(1))
   for (const [week, i] of dupes) {
     if (calendar[week] === d.calendar[week]) calendar[week] = structuredClone(d.calendar[week])
-    calendar[week].items[i].id = `c${next++}`
+    calendar[week].items[i].id = nextCalendarId({ ...d, calendar }) // past the ones just given
   }
   return { ...d, calendar }
 }
