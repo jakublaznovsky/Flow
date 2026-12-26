@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { logIssue } from '../../storage/flowRepo'
+import { logIssue, reasonOf } from '../../storage/flowRepo'
 import { useMobile } from './mobileContext'
 import { Screen } from './Screen'
 
@@ -14,7 +14,7 @@ export function IssueLog() {
     let gone = false
     local.read(LOG).then((text) => {
       if (!gone) setLines((text ?? '').split('\n').filter((l) => l.trim()).slice(-MAX).reverse())
-    }, (e) => logIssue(local, LOG, `could not be read: ${e instanceof Error ? e.message : String(e)}`))
+    }, (e) => logIssue(local, LOG, `could not be read: ${reasonOf(e)}`))
     return () => { gone = true }
   }, [local])
   return (

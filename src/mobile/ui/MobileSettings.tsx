@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { logIssue } from '../../storage/flowRepo'
+import { logIssue, reasonOf } from '../../storage/flowRepo'
 import QrCode from '../../ui/QrCode'
 import { SYNC_STATUS_TEXT } from '../../ui/SyncSettings'
 import { useCopyText } from '../../ui/useCopyText'
@@ -79,7 +79,7 @@ function ThemeChoice() {
     host.showTheme(next)
     setTheme(next)
     settings.set('theme', stored).catch((e) => {
-      void logIssue(host.deps.local, 'theme', `could not be saved: ${e instanceof Error ? e.message : String(e)}`)
+      void logIssue(host.deps.local, 'theme', `could not be saved: ${reasonOf(e)}`)
     })
   }
   return (

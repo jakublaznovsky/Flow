@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
-import { logIssue } from '../../storage/flowRepo'
+import { logIssue, reasonOf } from '../../storage/flowRepo'
 import { useFlow } from '../../ui/useFlow'
 import type { MobileHost } from '../host'
 import type { MobileSession } from '../session'
@@ -38,7 +38,7 @@ export function Shell({ host, control, session, opening, onReload }: { host: Mob
     let gone = false
     loaded().catch((e) => {
       if (gone) return
-      void logIssue(host.deps.local, 'data', `could not be loaded: ${e instanceof Error ? e.message : String(e)}`)
+      void logIssue(host.deps.local, 'data', `could not be loaded: ${reasonOf(e)}`)
       setFailed(true)
     })
     return () => { gone = true }

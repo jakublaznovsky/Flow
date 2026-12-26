@@ -2,7 +2,7 @@ import { BarcodeFormat, BarcodeScanner, type BarcodeScannerPlugin } from '@capac
 import { App, type AppPlugin } from '@capacitor/app'
 import { SystemBars, SystemBarsStyle } from '@capacitor/core'
 import type { FileStore } from '../storage/fileStore'
-import { logIssue } from '../storage/flowRepo'
+import { logIssue, reasonOf } from '../storage/flowRepo'
 import { syncUrl } from '../syncUrl'
 import type { Settings } from '../ui/settings'
 import { CapacitorDocStorage } from './capacitorDocStorage'
@@ -32,7 +32,7 @@ export function deviceHost(settings: Settings, { local, app = App, scanner = Bar
 
   let theme: Theme | null = null
   const setBars = () => {
-    if (theme) bars.setStyle({ style: BAR_STYLE[theme] }).catch((e) => logIssue(local, 'theme', `the status bar could not be set: ${e instanceof Error ? e.message : String(e)}`))
+    if (theme) bars.setStyle({ style: BAR_STYLE[theme] }).catch((e) => logIssue(local, 'theme', `the status bar could not be set: ${reasonOf(e)}`))
   }
   // Android keeps the style `Default` stood for when it was set, so it is set again when the phone's theme changes.
   window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener('change', () => { if (theme === 'system') setBars() })
@@ -70,7 +70,7 @@ async function scan(scanner: ScanApi, local: FileStore): Promise<string | null> 
     return barcodes[0]?.rawValue ?? null
   } catch (e) {
     // The plugin rejects with these messages, without a code.
-    const reason = e instanceof Error ? e.message : String(e)
+    const reason = reasonOf(e)
     if (reason === 'scan canceled.') return null
     await logIssue(local, 'scan', reason)
     // Android downloads its scanner with the app; when that is not done yet, have it ready for the next try.

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { logIssue } from '../../storage/flowRepo'
+import { logIssue, reasonOf } from '../../storage/flowRepo'
 import { useMobile, type MobileCtx } from './mobileContext'
 
 /** Values already read, per session: a tab opened again shows them at once. */
@@ -19,7 +19,7 @@ export function useSessionSetting<T>(key: string, clean: (stored: unknown) => T)
   const [value, setValue] = useState<T | null>(values.has(key) ? (values.get(key) as T) : null)
   const cleanRef = useRef(clean)
   const failed = useCallback((what: string, e: unknown) => {
-    void logIssue(host.deps.local, key, `could not be ${what}: ${e instanceof Error ? e.message : String(e)}`)
+    void logIssue(host.deps.local, key, `could not be ${what}: ${reasonOf(e)}`)
   }, [host, key])
   useEffect(() => {
     if (values.has(key)) return

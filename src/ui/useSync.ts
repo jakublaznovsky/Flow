@@ -41,7 +41,6 @@ export function closeSync(ms = 2000): Promise<void> {
 // A page kept in the back/forward cache (`persisted`) comes back with its sessions; only a real unload stops them.
 if (typeof window !== 'undefined') window.addEventListener('pagehide', (e) => { if (!e.persisted) void closeSync() })
 
-
 /** A write or remove through a retired view does nothing; one log line names the path (never the text). */
 const retiredWrite = (s: FileStore, path: string) => logIssue(s, path, 'not saved: the folder was moved aside to join')
 

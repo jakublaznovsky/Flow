@@ -50,7 +50,6 @@ export interface MobileSession {
   stop(): Promise<void>
 }
 
-
 const READY_MS = 10_000
 
 let running: MobileSession | null = null
