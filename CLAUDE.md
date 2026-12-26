@@ -34,9 +34,12 @@ Data is Markdown files with YAML frontmatter in a user-chosen folder. See
   (native versions from `package.json`), `cap sync` in `mobile/`.
 - `node scripts/smoke-mobile.mjs` (needs `mobile:dev`): iPhone 13, Pixel 7 and 320×640, all Chromium
   emulation (no WebKit), swipes as real touches through CDP (after one, Chromium makes no click of a tap
-  for ~0.2 s). Checks every screen for sideways scroll and controls under 44×44, Calendar for time text,
-  Board swipes, console errors; writes `docs/screenshot-mobile-{today,calendar}.png`. `--sync` (also
-  needs `npm run dev` and wrangler) pairs a phone with the desktop: edits both ways, phone offline.
+  for ~0.2 s). With 120-character names where names show, checks for sideways scroll and controls under
+  44×44: the tabs, Settings (+ code), Projects, Issue log, card menu, Schedule, Edit, Add item, Capture,
+  project picker, project menu, rename and `DeleteDialog` (`--sync`: the welcome's code field; not:
+  joining, a refused code, "Try again"). Also Calendar for time text, Board swipes, console errors;
+  writes `docs/screenshot-mobile-{today,calendar}.png`. `--sync` (also needs `npm run dev` and wrangler)
+  pairs a phone with the desktop: edits both ways, phone offline.
 
 ## Structure
 
@@ -72,14 +75,14 @@ Data is Markdown files with YAML frontmatter in a user-chosen folder. See
   `offscreen` (`hiddenBlocks`, `OffscreenHints`), `edgePage` (`edgeSide`, `useEdgePaging`),
   `useStoredChoice` (string local settings: `calendarView`).
 - `src/sync/` (v0.5.0, lazy chunk with Automerge; `load.ts` is the desktop app's only door,
-  `src/mobile/load.ts` the phone's): `twin` (file ↔ document, deterministic genesis per `spaceId + path`, minimal diff), `paths` (synced paths, strict
-  parse per path), `space` (documents + index, `DocStorage`, peers), `protocol` (frames shared with the
-  server), `connection` (WebSocket, status, back-off), `pairing` (`flow1.<spaceId>.<secret>` codes),
-  `syncedFileStore` (FileStore over the folder + space), `automergeFileStore` (v0.6.0: FileStore on a
-  space alone, for the phone), `mergeLocal` (diff + §13.5 repair, used by both), `storageKey` (document
-  keys ↔ file names), `tauriDocStorage` (app data dir),
-  `start` (`startSync`/`beginSync`/`joinPlan`/`joinSync`). `src/ui/useSync.ts` (`StoreSwitch`, session
-  lifecycle), `SyncSettings`, `src/syncUrl.ts`. `server/`: Cloudflare Worker (`index.ts` routes,
+  `src/mobile/load.ts` the phone's): `twin` (file ↔ document, deterministic genesis per `spaceId +
+  path`, minimal diff), `paths` (synced paths, strict parse per path), `space` (documents + index,
+  `DocStorage`, peers), `protocol` (frames shared with the server), `connection` (WebSocket, status,
+  back-off), `pairing` (`flow1.<spaceId>.<secret>` codes), `syncedFileStore` (FileStore over the folder
+  and space), `automergeFileStore` (v0.6.0: FileStore on a space alone, for the phone), `mergeLocal` (diff
+  and §13.5 repair, used by both), `storageKey` (document keys ↔ file names), `tauriDocStorage` (app data
+  dir), `start` (`startSync`/`beginSync`/`joinPlan`/`joinSync`). `src/ui/useSync.ts` (`StoreSwitch`,
+  session lifecycle), `SyncSettings`, `src/syncUrl.ts`. `server/`: Cloudflare Worker (`index.ts` routes,
   `/privacy` from `docs/privacy-policy.md`) + one SQLite Durable Object per space (`spaceObject.ts`).
 - `src/mobile/` (v0.6.0): `main.tsx` (entry of `mobile.html`, `vite.mobile.config.ts`), `host`
   (`MobileHost`: what the platform gives; `deviceHost` = Capacitor, `browserHost` = memory, `seedHost`),
@@ -93,7 +96,8 @@ Data is Markdown files with YAML frontmatter in a user-chosen folder. See
   `src/ui/` `DeleteDialog`, `ProjectPicker` (`targets` = the phone's column choice), `QrCode`,
   `hiddenColumns` (`cleanHiddenColumns`), `useEnter`, `useCopyText`; `taskColumn` (board.ts),
   `moveToColumn`/`planTask` (schedule.ts), `promoteToProject`/`looseDoneOn` (inbox.ts), `mergeNote`
-  (notes-day.ts). `src/storage/fileStoreContract.ts`: the tests every FileStore passes.
+  (notes-day.ts). `src/storage/fileStoreContract.ts`: shared tests, run by `MemoryFileStore`,
+  `AutomergeFileStore` and `CapacitorFileStore` (not the Tauri and synced stores).
 - `src/shortcut.ts` idempotent global-shortcut registration (injected plugin functions).
 - `tauri-plugin-persisted-scope` (lib.rs, after fs) persists folder access granted via the folder
   picker, so a Flow folder outside `$HOME` (e.g. on D:) is reopened after a restart without asking.
@@ -309,24 +313,26 @@ Data is Markdown files with YAML frontmatter in a user-chosen folder. See
   and `deleted/**` stay on the phone, never synced. A twin that does not parse shows its last good text
   (cache per path); without one, a save with a base only merges and one without is refused. Works
   offline: a stored code opens at once whatever the server says; only a join waits for data (Cancel).
-  Documents are native files (Filesystem `Directory.Data`; write `.tmp` → `.new` → name, because a native
-  rename is not atomic), never WebView storage. The code lives only in secure storage: one left by an
-  earlier install is dropped; an unreadable one shows "Try again" (iOS can report a locked one as missing:
-  the welcome looks again on resume and before storing another). Other settings are in
-  Preferences. Pause applies pending text (`beforePause`), then `saved()` and `flush()`; resume refreshes `today`. A closed session's store refuses saves. "Stop syncing on this device" forgets the
+  Documents are native files (Filesystem `Directory.Data`; write `.tmp` → `.new` → name, because a
+  native rename is not atomic), never WebView storage. The code lives only in secure storage: one left
+  by an earlier install is dropped; an unreadable one shows "Try again" (iOS can report a locked one as
+  missing: the welcome looks again on resume and before storing another). Other settings are in
+  Preferences. Pause applies pending text (`beforePause`), then `saved()` and `flush()`; resume
+  refreshes `today`. A closed session's store refuses saves. "Stop syncing on this device" forgets the
   code and keeps the documents (uninstalling removes them); Settings offers "Enter code" while the code
   is refused (merges). No `@tauri-apps` in `src/mobile/`, no Capacitor or `src/mobile/` in the desktop.
   UI: tab bar always `Today, Board, + (Capture), Calendar, Parking`; targets ≥ 44×44, fields ≥ 16px; no
-  sideways page scroll at 320px. No drag and drop: moves go through the card's "⋯" sheet (Move to Today /
-  Tomorrow / To do / Done, Schedule…, Park, Edit, Delete; its own column ticked and disabled). Board =
+  sideways page scroll at 320px. No drag and drop: moves go through the card's "⋯" sheet (Move to Today
+  / Tomorrow / To do / Done, Schedule…, Park, Edit, Delete; its own column ticked and disabled). Board =
   one column at a time; a horizontal swipe changes it (not from a text field, never moves a card), chips
   filter by project. Today and Calendar ignore that filter; Today has Tomorrow, "Done today (N)" (both
   closed at first) and the day's note. Calendar = Day/Week lists (stored Month = Day), untimed, done,
   then by start; a clock marks timed entries, the times are only in accessible names and the "Add item"
-  sheet's fields. `columnOrder` is read, never written. Back and Escape close the newest sheet or screen first
-  (`useBack` for anything that opens). A remote change never replaces typed text: edit saves only the
-  changed fields, the note is merged (`mergeNote`: both versions of a line changed on both sides).
-  Closed sheets keep their draft in memory (Capture, Add item). Enter goes through `useEnter`
-  (composition, Android's 229); double taps: a save runs once, a second Delete within 400 ms is ignored.
-  No streaks, badges, notifications or pop-ups; the only dialogs are `DeleteDialog` and the picker.
-  Not in 1.0: AI, Progress, Weekly review, Month, focus timer, notes other than today's.
+  sheet's fields. `columnOrder` is read, never written. Back and Escape close the newest sheet or screen
+  first (`useBack` for anything that opens). A remote change never replaces typed text: edit saves only
+  the changed fields, the note is merged (`mergeNote`: edits to different words of a line merge into one
+  line; both versions of it are kept only when the same words changed). Closed sheets keep their draft
+  in memory (Capture, Add item). Enter goes through `useEnter` (composition, Android's 229); double
+  taps: a save runs once, a second Delete within 400 ms is ignored. No streaks, badges, notifications or
+  pop-ups; the only dialogs are `DeleteDialog` and the picker. Not in 1.0: AI, Progress, Weekly review,
+  Month, focus timer, notes other than today's.

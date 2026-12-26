@@ -14,7 +14,9 @@ const { chromium, devices } = require('playwright')
 const mobileUrl = process.env.FLOW_MOBILE_URL ?? 'http://localhost:1421/mobile.html'
 const desktopUrl = process.env.FLOW_URL ?? 'http://localhost:1420'
 const WAIT = 15_000
-const ok = (msg) => console.log(`ok: ${msg}`)
+/** A pairing code is a secret; Playwright's errors quote what was typed. */
+const masked = (msg) => String(msg).replace(/flow1\.\S+/g, 'flow1.…')
+const ok = (msg) => console.log(masked(`ok: ${msg}`))
 /** The first failed check ends the run. */
 const check = (cond, msg) => { if (!cond) throw new Error(msg) }
 
@@ -70,13 +72,13 @@ async function swipe(cdp, from, to, steps = 12) {
   await new Promise((r) => setTimeout(r, 400))
 }
 
-/** What must hold on every screen: nothing wider than the screen, every control at least 44x44. */
+/** What must hold on every screen it is called for: nothing wider than the screen, every control at least 44x44. */
 async function checkScreen(page, where) {
   const found = await page.evaluate(() => {
-    const wide = [document.documentElement, ...document.querySelectorAll('.m-scroll, .m-sheet-body')]
+    const wide = [document.documentElement, ...document.querySelectorAll('.m-scroll, .m-sheet-body, .modal')]
       .filter((el) => el.scrollWidth > el.clientWidth).map((el) => `${el.className || 'page'} ${el.scrollWidth} > ${el.clientWidth}`)
     if (document.documentElement.scrollWidth > innerWidth) wide.push(`page ${document.documentElement.scrollWidth} > ${innerWidth}`)
-    const controls = [...document.querySelectorAll('button, a[href], input, select, textarea, [role=button]')]
+    const controls = [...document.querySelectorAll('button, a[href], input, select, textarea, [role=button], [role=option]')]
       .filter((el) => el.checkVisibility({ visibilityProperty: true }))
     const small = controls.flatMap((el) => {
       // A checkbox is ticked by a tap anywhere on its label.
@@ -97,6 +99,66 @@ const reachable = (locator) => locator.evaluate((el) => {
   const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
   return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth && el.contains(hit)
 })
+
+/** Every sheet and dialog, with the long names in it; each is left without a change. */
+async function checkSheets(page, name, project, task) {
+  const sheet = page.getByRole('dialog')
+  const close = async () => {
+    await sheet.getByRole('button', { name: 'Close' }).tap()
+    await sheet.waitFor({ state: 'detached' })
+  }
+  await goTab(page, 'Today')
+  for (const [action, title] of [['Schedule…', 'Schedule'], ['Edit', 'Edit']]) {
+    await page.getByRole('button', { name: `More actions for ${task}` }).tap()
+    await sheet.getByRole('button', { name: action, exact: true }).tap()
+    await page.getByRole('dialog', { name: title, exact: true }).waitFor()
+    await checkScreen(page, `${name}, ${title}`)
+    await close()
+  }
+  await goTab(page, 'Calendar')
+  await page.getByRole('button', { name: 'Add item' }).first().tap()
+  await page.getByRole('dialog', { name: 'Add item' }).waitFor()
+  await checkScreen(page, `${name}, Add item`)
+  await close()
+
+  await tabBar(page).getByRole('button', { name: 'Capture', exact: true }).tap()
+  await sheet.getByRole('combobox', { name: 'Project' }).selectOption({ label: project })
+  await sheet.getByRole('button', { name: `Add as task in ${project}`, exact: true }).waitFor()
+  await checkScreen(page, `${name}, Capture with the long project`)
+  await close()
+
+  await goTab(page, 'Parking')
+  await page.locator('.m-parked', { hasText: long('Thought') }).getByRole('button', { name: 'Move to project…' }).tap()
+  await sheet.getByRole('option', { name: project }).waitFor()
+  await checkScreen(page, `${name}, project picker`)
+  await sheet.getByRole('radio', { name: 'Done' }).check({ force: true })
+  await sheet.getByRole('option', { name: 'No project' }).waitFor()
+  await checkScreen(page, `${name}, project picker for Done`)
+  await sheet.getByRole('option', { name: '+ New project' }).tap()
+  await sheet.getByRole('textbox', { name: 'New project name' }).waitFor()
+  await checkScreen(page, `${name}, project picker with a new name`)
+  await close()
+
+  await goTab(page, 'Today')
+  await page.getByRole('button', { name: 'Settings', exact: true }).tap()
+  await page.getByRole('button', { name: 'Projects', exact: true }).tap()
+  const menu = page.getByRole('button', { name: `Project menu for ${project}` })
+  await menu.tap()
+  await sheet.waitFor()
+  await checkScreen(page, `${name}, project menu`)
+  await sheet.getByRole('button', { name: 'Rename' }).tap()
+  await page.getByRole('textbox', { name: `New name for ${project}` }).waitFor()
+  await checkScreen(page, `${name}, project rename`)
+  await menu.tap()
+  await sheet.getByRole('button', { name: 'Delete' }).tap()
+  const dialog = page.getByRole('alertdialog', { name: 'Delete project?' })
+  await dialog.waitFor()
+  await checkScreen(page, `${name}, delete dialog`)
+  await page.waitForTimeout(450) // the dialog drops taps for 400 ms after the menu's Delete
+  await dialog.getByRole('button', { name: 'Cancel' }).tap()
+  await dialog.waitFor({ state: 'detached' })
+  await page.locator('.m-project-title', { hasText: project }).waitFor()
+}
 
 async function phoneRun(browser, name, device, shots) {
   const context = await browser.newContext({ ...device, colorScheme: 'light' })
@@ -166,6 +228,7 @@ async function phoneRun(browser, name, device, shots) {
   await goTab(page, 'Board')
   await card(page, task).waitFor()
   await page.getByRole('button', { name: `More actions for ${task}` }).tap()
+  await checkScreen(page, `${name}, card menu with the long title`)
   await page.getByRole('dialog', { name: task }).getByRole('button', { name: 'Move to Today' }).tap()
   await goTab(page, 'Today')
   await card(page, task).waitFor()
@@ -176,7 +239,8 @@ async function phoneRun(browser, name, device, shots) {
     await page.getByText(tab === 'Parking' ? long('Thought') : tab === 'Board' ? project : task, { exact: true }).first().waitFor()
     await checkScreen(page, `${name}, ${tab}`)
   }
-  said('no sideways scroll and every control at least 44x44 on all tabs, Settings and its screens, with 120-character names')
+  await checkSheets(page, name, project, task)
+  said('no sideways scroll and every control at least 44x44 on all tabs, Settings and its screens, and every sheet and dialog, with 120-character names')
 
   // --- Calendar: no time text, the times are in the accessible names ---
   await goTab(page, 'Calendar')
@@ -351,7 +415,7 @@ try {
     console.log(`mobile smoke ok (${PHONES.length} devices)`)
   }
 } catch (e) {
-  console.error(`SMOKE-MOBILE FAIL: ${e instanceof Error ? e.message : String(e)}`)
+  console.error(masked(`SMOKE-MOBILE FAIL: ${e instanceof Error ? e.message : e}`))
   process.exitCode = 1
 } finally {
   await browser.close()
