@@ -256,12 +256,17 @@ describe('parking tab', () => {
     expect(within(screen.getByRole('main')).getAllByRole('listitem').map((li) => li.querySelector('p')!.textContent)).toEqual(['Look into Spanish podcasts', NOTEBOOK])
   })
 
-  it('Delete removes the item; an empty list says so', async () => {
+  it('Delete removes the item, a double tap only one; an empty list says so', async () => {
     await open()
     await parking()
-    await userEvent.click(within(item(NOTEBOOK)).getByRole('button', { name: 'Delete' }))
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(10_000)
+    fireEvent.click(within(item(NOTEBOOK)).getByRole('button', { name: 'Delete' }))
+    clock.mockReturnValue(10_390)
+    fireEvent.click(button('Delete'))
     expect(inbox()).toEqual(['Look into Spanish podcasts'])
-    await userEvent.click(button('Delete'))
+    clock.mockReturnValue(10_800)
+    fireEvent.click(button('Delete'))
+    clock.mockRestore()
     expect(screen.getByText('Nothing parked')).toBeInTheDocument()
   })
 })

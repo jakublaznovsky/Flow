@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { flushSync } from 'react-dom'
 import { deleteCalendarItem, itemsOn, splitByTime } from '../../model/calendar'
 import { addDays, dayParts } from '../../model/dates'
@@ -12,6 +12,7 @@ import { BackIcon, CheckIcon, ClockIcon, CloseIcon, NextIcon, PlusIcon } from '.
 import { useMobile } from './mobileContext'
 import { Screen } from './Screen'
 import { Segments } from './Segments'
+import { useDelete } from './useDelete'
 import { useSessionSetting } from './useSessionSetting'
 
 type View = 'day' | 'week'
@@ -41,7 +42,8 @@ function dayEntries(data: FlowData, day: WeekDay, items: CalendarItem[]): Entry[
 
 /** One line: a task is a button for its menu, an item has its Delete. A time is only in the accessible name. */
 function EntryRow({ entry, date }: { entry: Entry; date: ISODate }) {
-  const { flow, openSheet } = useMobile()
+  const { openSheet } = useMobile()
+  const remove = useDelete()
   const { title, ref, itemId, block } = entry
   const label = block && blockLabel(title, date, block)
   const text = (
@@ -58,7 +60,7 @@ function EntryRow({ entry, date }: { entry: Entry; date: ISODate }) {
         // An img, as phone screen readers skip the name of a list item or a group.
         : <span className="m-agenda-entry" role={label && 'img'} aria-label={label}>{text}</span>}
       {itemId && (
-        <button type="button" className="m-hit m-icon" aria-label={`Delete ${title}`} onClick={() => flow.apply((d) => deleteCalendarItem(d, itemId))}><CloseIcon /></button>
+        <button type="button" className="m-hit m-icon" aria-label={`Delete ${title}`} onClick={() => remove((d) => deleteCalendarItem(d, itemId))}><CloseIcon /></button>
       )}
     </li>
   )
@@ -86,6 +88,7 @@ function Agenda({ view, onView }: { view: View; onView(v: View): void }) {
   // A new period starts at its top; in Week the day gone to is then brought into view.
   const [jump, setJump] = useState(0)
   const list = useRef<HTMLDivElement>(null)
+  const headId = useId()
   const shownStart = useRef('')
   useLayoutEffect(() => {
     const el = list.current!
@@ -128,8 +131,8 @@ function Agenda({ view, onView }: { view: View; onView(v: View): void }) {
             <section key={day.date} data-date={day.date} aria-label={name} aria-current={day.date === today ? 'date' : undefined}>
               {view === 'week' && (
                 <div className="m-agenda-head">
-                  <h2>{name}</h2>
-                  <button type="button" className="m-hit m-icon" aria-label="Add item" onClick={() => add(day.date)}><PlusIcon /></button>
+                  <h2 id={`${headId}-${day.date}`}>{name}</h2>
+                  <button type="button" className="m-hit m-icon" aria-label="Add item" aria-describedby={`${headId}-${day.date}`} onClick={() => add(day.date)}><PlusIcon /></button>
                 </div>
               )}
               {entries.length > 0

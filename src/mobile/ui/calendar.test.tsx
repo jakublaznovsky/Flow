@@ -173,6 +173,14 @@ describe('calendar: moving around', () => {
     await waitFor(() => expect(phone.local.files['flow-issues.log']).toContain('calendarView'))
   })
 
+  it('a view that cannot be stored still changes, with one line in the log', async () => {
+    const { phone } = await open()
+    vi.spyOn(phone.settings, 'set').mockRejectedValue(new Error('disk full'))
+    await userEvent.click(view('Week'))
+    expect(view('Week')).toBeChecked()
+    await waitFor(() => expect(phone.local.files['flow-issues.log']).toMatch(/calendarView.*disk full/))
+  })
+
   it('a day changed by the clock: a view on today follows, another stays', async () => {
     const { phone } = await open()
     await nextDay(new Date(2026, 11, 8, 8), phone)
@@ -259,9 +267,80 @@ describe('calendar: items', () => {
       set(label, good)
       expect(save()).toBeEnabled()
     }
+  })
+
+  it('00:00 to 00:00 is the whole day', async () => {
+    await open()
+    await click('Add item')
+    await userEvent.type(field('Title'), 'Trip')
     set('Start', '00:00')
     set('End', '00:00')
-    expect(save()).toBeDisabled()
+    await userEvent.click(save())
+    expect(screen.getByRole('img', { name: 'Trip, Monday 00:00 to 24:00' })).toBeInTheDocument()
+  })
+
+  it.each([
+    ['Close', () => click('Close')],
+    ['the backdrop', () => userEvent.click(screen.getByTestId('sheet-backdrop'))],
+    ['Escape', () => userEvent.keyboard('{Escape}')],
+    ['back', (phone: ReturnType<typeof fakeHost>) => act(async () => { phone.back() })],
+  ])('closed by %s, a typed item is still there the next time', async (_, close) => {
+    const { phone } = await open()
+    await click('Add item')
+    await userEvent.type(field('Title'), 'Yoga')
+    set('Start', '18:00')
+    set('End', '19:30')
+    await close(phone)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await click('Next day')
+    await click('Add item')
+    expect([field('Title').value, field('Date').value, field('Start').value, field('End').value]).toEqual(['Yoga', '2026-12-08', '18:00', '19:30'])
+    set('Start', '10:00')
+    expect(field('End')).toHaveValue('11:30')
+    await userEvent.click(save())
+    await click('Add item')
+    expect([field('Title').value, field('Start').value, field('End').value]).toEqual(['', '09:00', '10:00'])
+  })
+
+  it('times nobody changed are not kept: they are those of the day tapped', async () => {
+    await open()
+    await click('Add item')
+    await userEvent.type(field('Title'), 'Yoga')
+    await click('Close')
+    await click('Next day')
+    await click('Add item')
+    expect([field('Title').value, field('Start').value, field('End').value]).toEqual(['Yoga', '09:00', '10:00'])
+    await userEvent.clear(field('Title'))
+    set('Start', '18:00')
+    await click('Close')
+    await click('Add item')
+    expect([field('Title').value, field('Start').value]).toEqual(['', '09:00']) // nothing typed, nothing to keep
+  })
+
+  it('a double tap on Delete deletes one item', async () => {
+    await open()
+    const clock = vi.spyOn(performance, 'now')
+    clock.mockReturnValue(10_000)
+    fireEvent.click(button('Delete Morning run'))
+    clock.mockReturnValue(10_390)
+    fireEvent.click(button('Delete Lunch with Sam'))
+    expect(rows()).toContain('Lunch with Sam')
+    clock.mockReturnValue(10_800)
+    fireEvent.click(button('Delete Lunch with Sam'))
+    expect(rows()).not.toContain('Lunch with Sam')
+    expect(rows()).not.toContain('Morning run')
+    clock.mockRestore()
+  })
+
+  it('a week across the year end keeps its item in its own file', async () => {
+    const { files } = await open({ settings: { calendarView: 'week' }, now: new Date(2026, 11, 30, 10) })
+    expect(title()).toBe('Week of 28 Dec 2026 – 3 Jan 2027')
+    expect([days()[0], days()[6]]).toEqual(['Mon 28 Dec', 'Sun 3 Jan'])
+    await userEvent.click(within(day('Fri 1 Jan')).getByRole('button', { name: 'Add item' }))
+    expect(field('Date')).toHaveValue('2027-01-01')
+    await userEvent.type(field('Title'), 'New Year walk{Enter}')
+    expect(rows(day('Fri 1 Jan'))).toEqual(['New Year walk'])
+    await waitFor(() => expect(files['calendar/2026-W53.md']).toMatch(/title: New Year walk\n +date: 2027-01-01/))
   })
 
   it('an end of 00:00 is midnight; a start moved late and back keeps the length', async () => {
@@ -315,6 +394,7 @@ describe('calendar: items', () => {
 
   it('in Week each day adds to itself', async () => {
     await open({ settings: { calendarView: 'week' } })
+    expect(within(day('Fri 11 Dec')).getByRole('button', { name: 'Add item' })).toHaveAccessibleDescription('Fri 11 Dec')
     await userEvent.click(within(day('Fri 11 Dec')).getByRole('button', { name: 'Add item' }))
     expect(field('Date')).toHaveValue('2026-12-11')
     await userEvent.type(field('Title'), 'Yoga{Enter}')
