@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import App from '../App'
-import { cleanHiddenColumns } from './Board'
+import { cleanHiddenColumns } from './hiddenColumns'
 import { MemoryFileStore } from '../storage/fileStore'
 import { MemorySettings } from './settings'
 

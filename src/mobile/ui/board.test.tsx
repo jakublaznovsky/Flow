@@ -44,7 +44,70 @@ const swipe = (dx: number, dy: number, target: Element = area()) => {
   fireEvent.pointerUp(target, { clientX: 200 + dx, clientY: 300 + dy, pointerType: 'touch', isPrimary: true })
 }
 
+const titles = () => [...area().querySelectorAll('.m-card-title')].map((e) => e.textContent)
+
 describe('board tab', () => {
+  it('orders cards by columnOrder and never changes it', async () => {
+    const order = { todo: ['learn-spanish/t4', 'garden-shed/t2', 'flow-app/t5'] }
+    const phone = await openBoard({ columnOrder: order })
+    expect(titles()).toEqual(['Listen to one podcast episode', 'Order the wood', 'Try the weekly review', 'Find a language partner'])
+    swipe(-100, 0)
+    swipe(100, 0)
+    await userEvent.click(screen.getByRole('button', { name: /Spanish/ }))
+    expect(titles()).toEqual(['Listen to one podcast episode', 'Find a language partner'])
+    await userEvent.click(segment('Tomorrow'))
+    await userEvent.click(segment('To do'))
+    await userEvent.click(screen.getByRole('button', { name: 'All projects' }))
+    expect(titles()[0]).toBe('Listen to one podcast episode')
+    expect(await phone.settings.get('columnOrder')).toEqual(order)
+  })
+
+  it('changing the column scrolls to the top', async () => {
+    await openBoard()
+    const scroller = area().closest('.m-scroll') as HTMLElement
+    scroller.scrollTop = 120
+    swipe(-100, 0)
+    expect(scroller.scrollTop).toBe(0)
+    scroller.scrollTop = 120
+    await userEvent.click(segment('Tomorrow'))
+    expect(scroller.scrollTop).toBe(0)
+  })
+
+  it('a swipe over typed step text changes nothing', async () => {
+    await openBoard()
+    const field = screen.getAllByRole('textbox', { name: 'Add step' })[0]
+    await userEvent.type(field, 'half a step')
+    swipe(-100, 0)
+    expect(segment('To do')).toBeChecked()
+    expect(field).toHaveValue('half a step')
+  })
+
+  it('a swipe still works while an empty step field has focus', async () => {
+    await openBoard()
+    screen.getAllByRole('textbox', { name: 'Add step' })[0].focus()
+    swipe(-100, 0)
+    expect(segment('Today')).toBeChecked()
+  })
+
+  it('a tap right after a swipe is not swallowed', async () => {
+    await openBoard()
+    swipe(-100, 0)
+    const check = screen.getAllByRole('checkbox')[0] as HTMLInputElement
+    const was = check.checked
+    fireEvent.pointerDown(check, { clientX: 50, clientY: 50, isPrimary: true })
+    fireEvent.pointerUp(check, { clientX: 50, clientY: 50, isPrimary: true })
+    fireEvent.click(check)
+    expect(check.checked).toBe(!was)
+  })
+
+  it('reads hiddenColumns once: coming back to the tab shows the control at once', async () => {
+    await openBoard({ hiddenColumns: ['today'] })
+    await waitFor(() => expect(screen.getAllByRole('radio')).toHaveLength(2))
+    await userEvent.click(screen.getByRole('button', { name: 'Today' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Board' }))
+    expect(screen.getAllByRole('radio')).toHaveLength(2)
+  })
+
   it('shows To do first and Tomorrow on its segment', async () => {
     await openBoard()
     expect(segment('To do')).toBeChecked()
@@ -88,15 +151,21 @@ describe('board tab', () => {
     expect(segment('To do')).toBeChecked()
   })
 
-  it('anything else leaves the column: vertical, short, diagonal, a second finger, an input, the chips', async () => {
+  it('anything else leaves the column: vertical, short, diagonal, a second finger, an input', async () => {
     await openBoard()
     swipe(10, 150)
     swipe(-50, 0)
     swipe(-100, 80)
-    fireEvent.pointerDown(area(), { clientX: 200, clientY: 300, isPrimary: false })
-    fireEvent.pointerUp(area(), { clientX: 100, clientY: 300, isPrimary: false })
+    fireEvent.pointerDown(area(), { clientX: 200, clientY: 300, pointerId: 2, isPrimary: false })
+    fireEvent.pointerMove(area(), { clientX: 100, clientY: 300, pointerId: 2, isPrimary: false })
+    fireEvent.pointerUp(area(), { clientX: 100, clientY: 300, pointerId: 2, isPrimary: false })
+    // a primary press, a second finger lands, then a horizontal move
+    fireEvent.pointerDown(area(), { clientX: 200, clientY: 300, pointerId: 1, isPrimary: true })
+    fireEvent.pointerDown(area(), { clientX: 210, clientY: 300, pointerId: 2, isPrimary: false })
+    fireEvent.pointerMove(area(), { clientX: 100, clientY: 300, pointerId: 1, isPrimary: true })
+    fireEvent.pointerMove(area(), { clientX: 100, clientY: 300, pointerId: 2, isPrimary: false })
+    fireEvent.pointerUp(area(), { clientX: 100, clientY: 300, pointerId: 1, isPrimary: true })
     swipe(-100, 0, screen.getAllByRole('textbox', { name: 'Add step' })[0])
-    swipe(-100, 0, screen.getByRole('button', { name: 'All projects' }))
     expect(segment('To do')).toBeChecked()
   })
 
@@ -147,7 +216,7 @@ describe('board tab', () => {
     expect(screen.getAllByRole('radio')).toHaveLength(3)
   })
 
-  it('never changes the stored card order', async () => {
+  it('a swipe does not write the card order', async () => {
     const phone = await openBoard()
     swipe(-100, 0)
     expect(await phone.settings.get('columnOrder')).toBeUndefined()

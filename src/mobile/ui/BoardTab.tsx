@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react'
 import { boardColumns, type ColumnId } from '../../model/board'
+import { logIssue } from '../../storage/flowRepo'
+import { cleanHiddenColumns } from '../../ui/hiddenColumns'
 import { MobileCard } from './MobileCard'
 import { useMobile, type MobileCtx } from './mobileContext'
 import { Screen } from './Screen'
@@ -12,34 +14,53 @@ const COLUMNS: { id: Column; title: string }[] = [
 ]
 const SWIPE_MIN = 60
 /** Where a swipe may not start: it belongs to the control. */
-const OWN_GESTURE = 'input:not([type=checkbox]), textarea, select, .m-chips'
+const OWN_GESTURE = 'input:not([type=checkbox]), textarea, select'
 
 /** The column last shown, per session: the tab remembers it while the app runs, nothing is stored. */
 const chosen = new WeakMap<MobileCtx['session'], Column>()
 
-/** Columns not turned off in the local setting `hiddenColumns`; all three if that would leave none. */
+/** The hidden columns, read once per session (null until known); a failed read shows all and logs one line. */
+const hiddenOf = new WeakMap<MobileCtx['session'], readonly ColumnId[]>()
+
+/** Columns not turned off in the local setting `hiddenColumns`; all three if that would leave none. Null until the setting is read. */
 function useShownColumns() {
-  const { settings } = useMobile()
-  const [hidden, setHidden] = useState<readonly ColumnId[]>([])
+  const { settings, session, host } = useMobile()
+  const [hidden, setHidden] = useState<readonly ColumnId[] | undefined>(hiddenOf.get(session))
   useEffect(() => {
+    if (hiddenOf.has(session)) return
     let gone = false
-    void settings.get<unknown>('hiddenColumns').then((v) => {
-      if (!gone && Array.isArray(v)) setHidden(v as ColumnId[])
-    }, () => {})
+    settings.get<unknown>('hiddenColumns').then(cleanHiddenColumns, (e) => {
+      void logIssue(host.deps.local, 'hiddenColumns', `could not be read: ${e instanceof Error ? e.message : String(e)}`)
+      return []
+    }).then((v) => {
+      hiddenOf.set(session, v)
+      if (!gone) setHidden(v)
+    })
     return () => { gone = true }
-  }, [settings])
+  }, [settings, session, host])
+  if (!hidden) return null
   const shown = COLUMNS.filter(({ id }) => !hidden.includes(id))
   return shown.length > 0 ? shown : COLUMNS
 }
 
 /** The board, one column at a time; a horizontal swipe changes the column, the cards never move. */
 export function BoardTab() {
+  const shown = useShownColumns()
+  return shown ? <Board shown={shown} /> : <Screen title="Board" />
+}
+
+function Board({ shown }: { shown: typeof COLUMNS }) {
   const { flow, session } = useMobile()
   const { data, today, order, filter, setFilter } = flow
-  const shown = useShownColumns()
   const [picked, setPicked] = useState<Column>(chosen.get(session) ?? 'todo')
   const column = shown.some((c) => c.id === picked) ? picked : shown[0].id
-  const choose = (id: Column) => { chosen.set(session, id); setPicked(id) }
+  const body = useRef<HTMLDivElement>(null)
+  const choose = (id: Column) => {
+    chosen.set(session, id)
+    setPicked(id)
+    const scroller = body.current?.closest('.m-scroll')
+    if (scroller) scroller.scrollTop = 0
+  }
   const refs = useRef<Partial<Record<Column, HTMLButtonElement | null>>>({})
 
   const projects = Object.values(data.projects).filter((p) => p.status === 'active')
@@ -62,6 +83,9 @@ export function BoardTab() {
   const swiped = useRef(false)
   const down = (e: PointerEvent) => {
     start.current = null
+    swiped.current = false
+    const typing = document.activeElement
+    if ((typing instanceof HTMLInputElement || typing instanceof HTMLTextAreaElement) && typing.value !== '' && body.current?.contains(typing)) return
     if (!e.isPrimary || (e.target as Element).closest(OWN_GESTURE)) return
     start.current = { id: e.pointerId, x: e.clientX, y: e.clientY, ex: e.clientX, ey: e.clientY }
   }
@@ -110,7 +134,7 @@ export function BoardTab() {
         </div>
       </div>
       <div
-        className="m-board-cols" onPointerDown={down} onPointerMove={move} onPointerUp={up}
+        ref={body} className="m-board-cols" onPointerDown={down} onPointerMove={move} onPointerUp={up}
         onPointerCancel={() => { start.current = null }} onClickCapture={clickCapture}
       >
         {cards.length > 0
