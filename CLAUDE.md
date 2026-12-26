@@ -89,7 +89,7 @@ Data is Markdown files with YAML frontmatter in a user-chosen folder. See
 - `src/mobile/` (v0.6.0): `main.tsx` (entry of `mobile.html`, `vite.mobile.config.ts`), `host`
   (`MobileHost`: what the platform gives; `deviceHost` = Capacitor, `browserHost` = memory, `seedHost`),
   `session` (`openMobile`/`joinMobile`/`startNewMobile`/`stopMobile`, one session at a time),
-  `sessionControl` (phases opening/failed/welcome/joining/open for the shell), `mobileSettings`,
+  `sessionControl` (phases opening/failed/welcome/joining/open for the shell), `mobileSettings`, `drafts`,
   `capacitorDocStorage` + `capacitorFileStore` over `nativeFiles`, `theme`. `ui/`: `MobileApp` →
   `Shell` (tabs, sheets, `useBackStack`), `mobileContext` (`useMobile`), one file per tab, sheet and
   Settings screen, `mobile.css` on the tokens of `theme.css`. `mobile/`: the Capacitor 8 project
@@ -289,7 +289,7 @@ Data is Markdown files with YAML frontmatter in a user-chosen folder. See
   once; §13.5 repair replaces the other side's frontmatter edits; after a crash between a twin save and
   the disk-record save, some list entries or note lines can appear twice (duplication, never loss).
   `saveFlow` with `texts` passes base `''` for a path the data never read (created from nothing: the
-  diff only adds). An external edit's merged write-back is reported (useFlow reloads). Startup: the
+  diff only adds; over a removed file it starts empty, `mergeLocal`). An external edit's merged write-back is reported (useFlow reloads). Startup: the
   code loads lazily only with a `syncCode`; after 20 s Flow uses the folder unsynced (one log line)
   while `StoreSwitch.record` notes each saved path's first base (removed: null); a session that
   starts later is adopted (hold, drain, `SyncedFileStore.adopt` diffs those saves from their bases,
@@ -313,16 +313,23 @@ Data is Markdown files with YAML frontmatter in a user-chosen folder. See
 - Mobile (v0.6.0, spec `docs/superpowers/specs/2026-12-06-mobile-design.md`). Data: only from sync, no
   Markdown folder; all data rules above apply. `AutomergeFileStore` is the only store: `flow-issues.log`
   and `deleted/**` stay on the phone, never synced. A twin that does not parse shows its last good text
-  (cache per path); without one, a save with a base only merges and one without is refused. Works
-  offline: a stored code opens at once whatever the server says; only a join waits for data (Cancel).
-  Documents are native files (Filesystem; iOS `Directory.LibraryNoCloud`, left out of backups; Android `Directory.Data`; write `.tmp` → `.new` → name, because a
-  native rename is not atomic), never WebView storage. The code lives only in secure storage: one left
-  by an earlier install is dropped; an unreadable one shows "Try again" (iOS can report a locked one as
-  missing: the welcome looks again on resume and before storing another). Other settings are in
-  Preferences. Pause applies pending text (`beforePause`), then `saved()` and `flush()`; resume
-  refreshes `today`. A closed session's store refuses saves. "Stop syncing on this device" forgets the
-  code and keeps the documents (uninstalling removes them); Settings offers "Enter code" while the code
-  is refused (merges). No `@tauri-apps` in `src/mobile/`, no Capacitor or `src/mobile/` in the desktop.
+  (cache per path); without one, a save with a base only merges and one without is refused. With a newer
+  index schema saves and removals reject, and `NewerData` ("Not syncing — update Flow" + one line) replaces
+  the tabs (`session.readOnly()`, not the status: `outdated` also means an older server). Works offline: a
+  stored code opens at once whatever the server says; only a join waits for data (Cancel). Documents are
+  native files (Filesystem; iOS `Directory.LibraryNoCloud`, left out of backups; Android `Directory.Data`;
+  write `.tmp` → `.new` → name, because a native rename is not atomic; a folder is made before it is
+  listed, so any listing error is a real one), never WebView storage. The issue log keeps its newest 500
+  lines. The code lives only in secure storage: one left by an earlier install is dropped; an unreadable
+  one shows "Try again" (iOS can report a locked one as missing: the welcome looks again on resume and
+  before storing another). Other settings are in Preferences. Pause applies pending text (`beforePause`),
+  stores the drafts, then `saved()` and `flush()`; resume refreshes `today` and wakes the connection
+  (`Connection.wake`: connect now; a socket is replaced after more than 30 s in the background; never when
+  denied, outdated or stopped). A closed session's store refuses saves. "Stop syncing on this device" shows
+  the code and the button "Stop syncing" (two taps, no dialog), which forgets the code and drafts and keeps
+  the documents (uninstalling removes them); "Enter code" (merges) is offered in Settings while the code is
+  refused, and next to "Try again". No `@tauri-apps` in `src/mobile/`, no Capacitor or `src/mobile/` in the
+  desktop.
   UI: tab bar always `Today, Board, + (Capture), Calendar, Parking`; targets ≥ 44×44, fields ≥ 16px; no
   sideways page scroll at 320px. No drag and drop: moves go through the card's "⋯" sheet (Move to Today
   / Tomorrow / To do / Done, Schedule…, Park, Edit, Delete; its own column ticked and disabled). Board =
@@ -334,7 +341,8 @@ Data is Markdown files with YAML frontmatter in a user-chosen folder. See
   first (`useBack` for anything that opens). A remote change never replaces typed text: edit saves only
   the changed fields, the note is merged (`mergeNote`: edits to different words of a line merge into one
   line; both versions of it are kept only when the same words changed). Closed sheets keep their draft
-  in memory (Capture, Add item). Enter goes through `useEnter` (composition, Android's 229); double
-  taps: a save runs once, a second Delete within 400 ms is ignored. No streaks, badges, notifications or
-  pop-ups; the only dialogs are `DeleteDialog` and the picker. Not in 1.0: AI, Progress, Weekly review,
+  (Capture, Add item; `drafts.ts`: local setting `drafts` on pause, never synced, gone once saved). Enter
+  goes through `useEnter` (composition, Android's 229); double taps: a save runs once, a second Delete
+  within 400 ms is ignored. No streaks, badges, notifications or pop-ups; the only dialogs are
+  `DeleteDialog` and the picker. Not in 1.0: AI, Progress, Weekly review,
   Month, focus timer, notes other than today's.

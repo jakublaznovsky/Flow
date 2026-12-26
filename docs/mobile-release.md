@@ -277,6 +277,12 @@ computer next to them. Use test plans. Nothing here has ever been checked on a d
 - [ ] Airplane mode: change things on the phone and on the computer, then go online. Both changes
       are there on both.
 - [ ] "New code" on the computer: the phone says "Not syncing". Enter the new code; nothing is lost.
+- [ ] First start on an iPhone that never had Flow: "Start a new Flow" opens Today, not "Try again".
+      Close the app and open it: the plans are there.
+- [ ] Leave the phone's Flow in the background for a few minutes and change something on the computer.
+      Back in Flow, the change shows within seconds, and Settings says "Synced" only after that.
+- [ ] Settings → "Stop syncing on this device" first shows the code and a second button. A quick double
+      tap does not stop syncing. After "Stop syncing", the code brings the plans back.
 
 **Typing**
 - [ ] "+" opens the sheet and the keyboard comes up by itself. The field is not hidden behind it.
@@ -300,6 +306,8 @@ computer next to them. Use test plans. Nothing here has ever been checked on a d
 **Not losing anything**
 - [ ] Change something and close the app at once from the list of open apps. Open it: the change is
       there.
+- [ ] Type a thought in "+" without saving it, and close the app from the list of open apps. Open it and
+      tap "+": the text is there. The same for a title in "Add item".
 - [ ] Leave the app in the background overnight. In the morning Today shows the new day, and what
       was in Tomorrow is in Today.
 - [ ] iPhone: delete the app and install it again. It shows the first screen, not the old plans.
