@@ -6,7 +6,7 @@ import type { FlowData, ISODate, Review } from '../model/types'
 export { buildReviewPrompt } from '../model/review'
 
 const instruction = (tomorrow: ISODate) =>
-  `You are my planning coach. I have ADHD, so be warm, practical and keep it small. ` +
+  `You are my planning coach. Be warm, calm and practical, and keep it small. ` +
   `Help me plan tomorrow (${tomorrow}): suggest at most 3 tasks. Prefer my existing open tasks and use their ref exactly as written; ` +
   `only suggest a new task when something clearly matters and is missing, and give it an empty ref. ` +
   `For each task give a tiny, concrete first step I can start in under 5 minutes, and the title of one of my active projects. ` +

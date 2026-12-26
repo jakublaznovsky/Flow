@@ -48,7 +48,7 @@ Flow/
 title: Flow app
 status: active          # active | paused | done | archived
 color: "#4f8cff"
-goal: Build my own ADHD-friendly planner
+goal: Build my own planner
 created: 2026-11-03
 tasks:
   - id: t1

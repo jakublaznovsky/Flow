@@ -33,9 +33,9 @@ describe('buildReviewPrompt', () => {
 describe('buildPlanPrompt', () => {
   const p = buildPlanPrompt(sample(), TODAY)
 
-  it('starts with a warm, ADHD-aware instruction for tomorrow', () => {
+  it('starts with a warm, calm instruction that keeps it small, for tomorrow', () => {
     const head = p.split('\n')[0]
-    expect(head).toMatch(/ADHD/)
+    expect(head).toMatch(/warm, calm and practical, and keep it small/)
     expect(head).toMatch(/2026-11-05/)
     expect(head).toMatch(/at most 3 tasks/i)
     expect(head).toMatch(/existing open tasks/i)
