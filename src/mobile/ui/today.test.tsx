@@ -319,6 +319,38 @@ describe('note', () => {
     expect(note()).toHaveValue('Early. Morning. Lunch. Tea.')
   })
 
+  /** Types into the field and lets it save, as after a pause in typing. */
+  const typeAndSave = (phone: { pause(): void }, value: string) => {
+    fireEvent.change(note(), { target: { value } })
+    act(() => phone.pause())
+  }
+
+  it('many saves after one remote edit add nothing but what was typed', async () => {
+    const { phone, remote } = await open(withNote('Morning\nWalk\nend'))
+    fireEvent.focus(note())
+    typeAndSave(phone, 'Morning\n\nWalk\nend')
+    typeAndSave(phone, 'Morning\nWalk\nend')
+    await remote(DAY, dayText('Morning\nWalk the dog\nend'))
+    await waitFor(() => expect(saved()).toBe('Morning\nWalk the dog\nend'))
+    for (const typing of ['Shop', 'Shop\n', 'Shop\nCook', 'Shop\nCook\n', 'Shop\nCook\nRest', 'Shop\nCook\nRest\n']) typeAndSave(phone, `Morning\n${typing}Walk\nend`)
+    expect(saved()).toBe('Morning\nShop\nCook\nRest\nWalk the dog\nend')
+    fireEvent.blur(note())
+    expect(note()).toHaveValue('Morning\nShop\nCook\nRest\nWalk the dog\nend')
+  })
+
+  it('a second remote edit midway: each edit once, and no growth afterwards', async () => {
+    const { phone, remote } = await open(withNote('Morning\nWalk\nend'))
+    fireEvent.focus(note())
+    await remote(DAY, dayText('Morning\nWalk the dog\nend'))
+    await waitFor(() => expect(saved()).toBe('Morning\nWalk the dog\nend'))
+    for (const typing of ['Shop', 'Shop\n']) typeAndSave(phone, `Morning\n${typing}Walk\nend`)
+    await settle()
+    await remote(DAY, dayText('Morning\nShop\nWalk the dog\nend of day'))
+    await waitFor(() => expect(saved()).toBe('Morning\nShop\nWalk the dog\nend of day'))
+    for (const typing of ['Shop\nCook', 'Shop\nCook\n', 'Shop\nCook\nRest', 'Shop\nCook\nRest\n']) typeAndSave(phone, `Morning\n${typing}Walk\nend`)
+    expect(saved()).toBe('Morning\nShop\nCook\nRest\nWalk the dog\nend of day')
+  })
+
   it('a remote note is not touched when nothing was typed, and shows after the focus leaves', async () => {
     const { phone, remote } = await open(withNote('old'))
     await userEvent.click(note())

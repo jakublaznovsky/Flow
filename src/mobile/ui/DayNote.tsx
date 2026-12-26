@@ -6,6 +6,21 @@ import { useMobile } from './mobileContext'
 const SAVE_MS = 1000
 
 /**
+ * What is typed since the field got the focus. Every save merges the whole of it anew: `from` →
+ * `text` into `theirs`. Merging into the last save's result instead would add to it on every save.
+ */
+interface Typing {
+  text: string
+  /** The field's text and the note when they last went separate ways. */
+  from: string
+  theirs: string
+  /** At the last save: the field's text, and the note it made. */
+  saved: string
+  stored: string
+}
+const startFrom = (note: string): Typing => ({ text: note, from: note, theirs: note, saved: note, stored: note })
+
+/**
  * The note of `date` (mount it with that as its key: what is typed belongs to that day). Saved on
  * blur, 1 s after typing stops, when the app goes to the background and on unmount. While it has
  * the focus nothing replaces its text; a note changed elsewhere meanwhile is merged when saving.
@@ -16,17 +31,22 @@ export function DayNote({ date }: { date: ISODate }) {
   const body = flow.data.days[date]?.body ?? ''
   /** The field's text while it has the focus; null: it shows the note. */
   const [draft, setDraft] = useState<string | null>(null)
-  /** The same text for `save`, and the text its typing started from (or was last saved as). */
-  const typed = useRef<{ from: string; text: string } | null>(null)
+  const typed = useRef<Typing | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
 
   const save = useCallback(() => {
     clearTimeout(timer.current)
     if (!typed.current) return
-    const { from, text } = typed.current
-    if (text === from) return // nothing typed: the note may be another device's by now
-    typed.current.from = text
-    apply((d) => setDayNote(d, date, mergeNote(from, text, d.days[date]?.body ?? '')))
+    const t = typed.current
+    if (t.text === t.saved) return // nothing typed: the note may be another device's by now
+    apply((d) => {
+      const note = d.days[date]?.body ?? ''
+      // Changed elsewhere since the last save: from here on, that note and the text saved then are merged.
+      if (note !== t.stored) Object.assign(t, { from: t.saved, theirs: note })
+      t.saved = t.text
+      t.stored = mergeNote(t.from, t.text, t.theirs)
+      return setDayNote(d, date, t.stored)
+    })
   }, [apply, date])
 
   useEffect(() => {
@@ -35,7 +55,8 @@ export function DayNote({ date }: { date: ISODate }) {
   }, [beforePause, save])
 
   const change = (text: string) => {
-    typed.current = { from: typed.current?.from ?? body, text }
+    typed.current ??= startFrom(body)
+    typed.current.text = text
     setDraft(text)
     clearTimeout(timer.current)
     timer.current = setTimeout(save, SAVE_MS)
@@ -47,7 +68,7 @@ export function DayNote({ date }: { date: ISODate }) {
       placeholder="What happened today? Anything to remember."
       rows={4}
       value={draft ?? body}
-      onFocus={() => { typed.current ??= { from: body, text: body }; setDraft(typed.current.text) }}
+      onFocus={() => { typed.current ??= startFrom(body); setDraft(typed.current.text) }}
       onChange={(e) => change(e.target.value)}
       onBlur={() => { save(); typed.current = null; setDraft(null) }}
     />

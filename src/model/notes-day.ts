@@ -14,17 +14,21 @@ export function setDayNote(d: FlowData, date: ISODate, body: string): Change {
 /** For each part of `from`, where it is in `to` (their longest common sequence, the earliest one), or -1. */
 function matches(from: string[], to: string[]): number[] {
   const found = from.map(() => -1)
+  // The table below is only for what is left between the same start and the same end.
   let i = 0
   for (; i < from.length && from[i] === to[i]; i++) found[i] = i
-  // rest[k][l]: how many parts from[k..] and to[l..] have in common.
-  const rest = Array.from({ length: from.length + 1 }, () => new Uint32Array(to.length + 1))
-  for (let k = from.length - 1; k >= i; k--) {
-    for (let l = to.length - 1; l >= i; l--) {
-      rest[k][l] = from[k] === to[l] ? rest[k + 1][l + 1] + 1 : Math.max(rest[k + 1][l], rest[k][l + 1])
+  let n = from.length
+  let m = to.length
+  while (n > i && m > i && from[n - 1] === to[m - 1]) found[--n] = --m
+  // rest[k][l]: how many parts from[i + k..n) and to[i + l..m) have in common.
+  const rest = Array.from({ length: n - i + 1 }, () => new Uint32Array(m - i + 1))
+  for (let k = n - i - 1; k >= 0; k--) {
+    for (let l = m - i - 1; l >= 0; l--) {
+      rest[k][l] = from[i + k] === to[i + l] ? rest[k + 1][l + 1] + 1 : Math.max(rest[k + 1][l], rest[k][l + 1])
     }
   }
-  for (let k = i, l = i; k < from.length && l < to.length;) {
-    if (from[k] === to[l]) found[k++] = l++
+  for (let k = 0, l = 0; k < n - i && l < m - i;) {
+    if (from[i + k] === to[i + l]) found[i + k++] = i + l++
     else if (rest[k + 1][l] >= rest[k][l + 1]) k++
     else l++
   }
@@ -89,7 +93,7 @@ const mergeLines = mergeParts(/[^\n]*\n|[^\n]+/g, (base, mine, theirs) =>
 /**
  * A note changed in two places since both held `base`: what was typed here (`base` → `mine`) added
  * to what the note is now (`theirs`). Lines both sides changed in the same place are kept twice, once
- * in each version. A field that keeps its own text after a save passes that text as the next `base`.
+ * in each version. A field that keeps its own text merges all of it again from the same `base` and `theirs` on each save (see DayNote).
  */
 export function mergeNote(base: string, mine: string, theirs: string): string {
   return mergeLines(base, mine, theirs)!
