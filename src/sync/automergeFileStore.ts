@@ -1,6 +1,6 @@
 import type { ISODate } from '../model/types'
 import type { FileStore } from '../storage/fileStore'
-import { logIssue } from '../storage/flowRepo'
+import { logIssue, reasonOf } from '../storage/flowRepo'
 import { mergeLocal } from './mergeLocal'
 import { isSyncedPath, parseForPath } from './paths'
 import { SCHEMA } from './protocol'
@@ -16,7 +16,6 @@ const GOOD = 'good:'
 const PERSIST_MS = 500
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
-const reasonOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ')
 
 type Kind = 'write' | 'remote' | 'schema' | 'cache'
 
@@ -170,7 +169,13 @@ export class AutomergeFileStore implements FileStore {
     }
     for (const key of keys) {
       const path = key.slice(GOOD.length)
-      if (key.startsWith(GOOD) && this.space.removedText(path) !== null) this.touch(path, null, false)
+      if (!key.startsWith(GOOD) || this.space.removedText(path) === null) continue
+      try {
+        if (await this.cached(path) === null) continue // its removal is saved already
+      } catch {
+        // Not readable: saved again, so it can never come back.
+      }
+      this.touch(path, null, false)
     }
     for (const path of this.space.paths()) {
       if (this.current(path) !== null) {
@@ -178,13 +183,19 @@ export class AutomergeFileStore implements FileStore {
         continue
       }
       try {
-        const bytes = await this.cache.load(GOOD + path) // also when `keys` failed or lacks it
-        const v: unknown = bytes ? JSON.parse(decoder.decode(bytes)) : null
-        if (typeof v === 'string') this.good.set(path, v)
+        const text = await this.cached(path) // also when `keys` failed or lacks it
+        if (text !== null) this.good.set(path, text)
       } catch (e) {
         await this.logCache(e)
       }
     }
+  }
+
+  /** The cached last good text of `path`, or null when there is none (or it was removed). */
+  private async cached(path: string): Promise<string | null> {
+    const bytes = await this.cache.load(GOOD + path)
+    const v: unknown = bytes ? JSON.parse(decoder.decode(bytes)) : null
+    return typeof v === 'string' ? v : null
   }
 
   /** The text `path` shows (see the class comment); keeps the last good texts up to date. */
@@ -226,7 +237,7 @@ export class AutomergeFileStore implements FileStore {
   }
 
   private assertOpen(): void {
-    if (this.closed) throw new Error('not saved: the sync session was closed')
+    if (this.closed) throw new Error('the sync session was closed')
   }
 
   private report(paths: string[]): void {

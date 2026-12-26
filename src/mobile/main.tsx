@@ -1,7 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Capacitor } from '@capacitor/core'
-import { logIssue } from '../storage/flowRepo'
+import { logIssue, reasonOf } from '../storage/flowRepo'
 import '../ui/theme.css'
 import { browserHost } from './browserHost'
 import { CapacitorFileStore } from './capacitorFileStore'
@@ -17,7 +17,7 @@ async function openDevice(): Promise<MobileHost> {
   try {
     return deviceHost(await MobileSettings.open(), { local })
   } catch (e) {
-    await logIssue(local, 'settings', `could not be opened: ${e instanceof Error ? e.message : String(e)}`)
+    await logIssue(local, 'settings', `could not be opened: ${reasonOf(e)}`)
     throw e
   }
 }

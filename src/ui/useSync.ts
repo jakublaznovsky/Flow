@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ISODate } from '../model/types'
 import type { FileStore } from '../storage/fileStore'
-import { logIssue } from '../storage/flowRepo'
+import { logIssue, reasonOf } from '../storage/flowRepo'
 import type { SyncStatus } from '../sync/connection'
 import type { SyncDeps, SyncSession } from '../sync/start'
 import type { DocStorage } from '../sync/storage'
@@ -41,7 +41,6 @@ export function closeSync(ms = 2000): Promise<void> {
 // A page kept in the back/forward cache (`persisted`) comes back with its sessions; only a real unload stops them.
 if (typeof window !== 'undefined') window.addEventListener('pagehide', (e) => { if (!e.persisted) void closeSync() })
 
-const reasonOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ')
 
 /** A write or remove through a retired view does nothing; one log line names the path (never the text). */
 const retiredWrite = (s: FileStore, path: string) => logIssue(s, path, 'not saved: the folder was moved aside to join')

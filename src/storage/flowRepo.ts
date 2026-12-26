@@ -202,7 +202,8 @@ export async function logIssue(store: FileStore, path: string, reason: string, n
   }
 }
 
-const reasonOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ')
+/** An error as one line for the issue log. */
+export const reasonOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ')
 
 type Parsed =
   | { kind: 'project'; slug: string; value: FlowData['projects'][string] }

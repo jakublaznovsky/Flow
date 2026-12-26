@@ -1,6 +1,6 @@
 import type { ISODate } from '../model/types'
 import type { FileStore } from '../storage/fileStore'
-import { logIssue } from '../storage/flowRepo'
+import { logIssue, reasonOf } from '../storage/flowRepo'
 import { AutomergeFileStore } from '../sync/automergeFileStore'
 import { Connection, createSpace, type SyncStatus } from '../sync/connection'
 import { decodeCode, encodeCode } from '../sync/pairing'
@@ -50,13 +50,14 @@ export interface MobileSession {
   stop(): Promise<void>
 }
 
-const reasonOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ')
 
 const READY_MS = 10_000
 
 let running: MobileSession | null = null
 /** Sessions opened so far. */
 let opens = 0
+/** An invalid stored code was logged: once per app run, not each time the app looks for one. */
+let invalidLogged = false
 let queue: Promise<unknown> = Promise.resolve()
 
 /** Runs `op` after the opens and stops before it, whether or not they failed. */
@@ -82,7 +83,8 @@ export function openMobile(settings: Settings, deps: MobileDeps, today: () => IS
     const code = await settings.get<string>(SYNC_CODE)
     if (!code) return null
     if (!decodeCode(code)) {
-      await logIssue(deps.local, 'sync', 'the stored pairing code is not valid; not syncing')
+      if (!invalidLogged) await logIssue(deps.local, 'sync', 'the stored pairing code is not valid; not syncing')
+      invalidLogged = true
       return null
     }
     return start(code, deps, today)

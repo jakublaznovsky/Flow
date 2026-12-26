@@ -1,13 +1,12 @@
 import type { ISODate } from '../model/types'
 import type { FileStore } from '../storage/fileStore'
-import { logIssue, moveToDeleted } from '../storage/flowRepo'
+import { logIssue, moveToDeleted, reasonOf } from '../storage/flowRepo'
 import { mergeLocal } from './mergeLocal'
 import { isSyncedPath, parseForPath } from './paths'
 import { SCHEMA } from './protocol'
 import type { Space } from './space'
 import type { DocStorage } from './storage'
 
-const reasonOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ')
 const ROOT_FILES = ['inbox.md', 'notes.md']
 const DIRS = ['projects', 'days', 'reviews', 'calendar']
 /**

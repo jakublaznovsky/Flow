@@ -1,6 +1,6 @@
 import { flushSync } from 'react-dom'
 import { localDate } from '../model/dates'
-import { logIssue } from '../storage/flowRepo'
+import { logIssue, reasonOf } from '../storage/flowRepo'
 import type { SyncStatus } from '../sync/connection'
 import { decodeCode } from '../sync/pairing'
 import type { MobileHost } from './host'
@@ -252,5 +252,3 @@ export class SessionControl {
     return result
   }
 }
-
-const reasonOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ')

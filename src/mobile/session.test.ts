@@ -242,12 +242,13 @@ describe('openMobile', () => {
     expect(FakeSocket.all).toHaveLength(0)
   })
 
-  it('a stored code that is not one: null, logged, left as it is', async () => {
+  it('a stored code that is not one: null, logged once per app run, left as it is', async () => {
     const p = phone()
     await p.settings.set(SYNC_CODE, 'garbage')
     expect(await openMobile(p.settings, p.deps, today)).toBeNull()
     expect(await p.settings.get(SYNC_CODE)).toBe('garbage')
-    expect(p.log()).toContain('not valid')
+    expect(await openMobile(p.settings, p.deps, today)).toBeNull() // the app comes back to the front
+    expect(p.log().match(/not valid/g)).toHaveLength(1)
   })
 
   it('a code that cannot be read: rejects (not null), nothing is stored or opened; the next try works', async () => {

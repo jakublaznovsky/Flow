@@ -2,7 +2,7 @@ import { configureIdSuffix, randomIdSuffix } from '../model/ids'
 import type { ISODate } from '../model/types'
 import type { FileStore } from '../storage/fileStore'
 import { parseInbox } from '../storage/files'
-import { logIssue } from '../storage/flowRepo'
+import { logIssue, reasonOf } from '../storage/flowRepo'
 import { SYNC_CODE, type Settings } from '../ui/settings'
 import { Connection, createSpace, rotate as rotateSecret, type SyncStatus } from './connection'
 import { decodeCode, encodeCode, type Pairing } from './pairing'
@@ -45,7 +45,6 @@ export interface SyncSession {
 /** How a pasted code would be joined: not a code; a space this device already holds (merge); a new space over a folder with data (move it aside first); a new space over an empty folder. */
 export type JoinPlan = 'invalid' | 'rejoin' | 'move' | 'fresh'
 
-const reasonOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ')
 const ROOT_FILES = ['inbox.md', 'notes.md']
 const DIRS = ['projects', 'days', 'reviews', 'calendar']
 

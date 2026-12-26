@@ -1,5 +1,5 @@
 import * as Automerge from '@automerge/automerge'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { addInboxItem, editInboxItem } from '../model/inbox'
 import { configureIdSuffix, randomIdSuffix } from '../model/ids'
 import { emptyFlow } from '../model/types'
@@ -159,6 +159,26 @@ describe('AutomergeFileStore', () => {
     p = await restart(p)
     expect(p.space.text(P)).toBe(BROKEN)
     expect(await p.store.read(P)).toBeNull()
+  })
+
+  it('the removal of a path is saved to the cache once, not at every start', async () => {
+    let p = await phone()
+    await p.store.write(P, project('A'))
+    await p.store.remove(P)
+    p = await restart(p)
+    const save = vi.spyOn(p.cache, 'save')
+    p = await restart(p)
+    expect(save).not.toHaveBeenCalled()
+    await p.store.close()
+  })
+
+  it('a save after the session closed is logged as "not saved" once in the line', async () => {
+    const { store, local } = await phone()
+    await store.close()
+    const { data, changed } = addInboxItem(emptyFlow(), 'Late', today)
+    expect(await saveFlow(store, data, changed)).toEqual(['inbox.md'])
+    expect(lines(local)).toHaveLength(1)
+    expect(lines(local)[0]).toMatch(/  inbox\.md  not saved: the sync session was closed$/)
   })
 
   it('a document that did not load is not a removal: its last good text stays', async () => {
