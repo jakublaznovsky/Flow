@@ -265,6 +265,25 @@ describe('a stored code the phone reports as missing (a locked Keychain)', () =>
     expect(await phone.settings.get(SYNC_CODE)).toBe(CODE)
   })
 
+  it('a scan that ends after resume opened it changes nothing', async () => {
+    const phone = fakeHost({ files: files(), code: CODE })
+    const get = phone.settings.get.bind(phone.settings)
+    phone.settings.get = async () => undefined
+    let scanned = (_: string | null) => {}
+    phone.host.scan = () => new Promise((resolve) => { scanned = resolve })
+    render(<MobileApp host={phone.host} />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Scan code' }))
+    phone.settings.get = get
+    act(() => phone.resume())
+    await todayTab()
+    await act(async () => scanned(OTHER_CODE))
+    await settle()
+    expect(screen.getByRole('navigation', { name: 'Tabs' })).toBeInTheDocument()
+    expect(phone.log).not.toContain('join')
+    expect(phone.sessions[0].stopped).toBe(false)
+    expect(await phone.settings.get(SYNC_CODE)).toBe(CODE)
+  })
+
   it('Cancel during that look keeps the code', async () => {
     const { phone, unlock } = await locked()
     unlock()

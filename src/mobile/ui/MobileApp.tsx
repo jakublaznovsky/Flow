@@ -22,6 +22,9 @@ export function MobileApp({ host }: { host: MobileHost }) {
     return () => { for (const off of offs) off() }
   }, [control, host])
 
+  /** A scan may end after a resume has opened the stored code's space: then its code must not replace that one. */
+  const fromWelcome = (act: () => Promise<boolean>) => { if (control.phase.at === 'welcome') void act() }
+
   const screen = () => {
     switch (phase.at) {
       case 'opening': return <Opening />
@@ -29,7 +32,7 @@ export function MobileApp({ host }: { host: MobileHost }) {
       case 'welcome': return (
         <Welcome>
           {host.deps.baseUrl && (
-            <WelcomeActions note={phase.note} scan={host.scan} onJoin={(code) => void control.join(code)} onStart={() => void control.startNew()} />
+            <WelcomeActions note={phase.note} scan={host.scan} onJoin={(code) => fromWelcome(() => control.join(code))} onStart={() => fromWelcome(() => control.startNew())} />
           )}
         </Welcome>
       )
