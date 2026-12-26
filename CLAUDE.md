@@ -326,7 +326,7 @@ Data is Markdown files with YAML frontmatter in a user-chosen folder. See
   UI: tab bar always `Today, Board, + (Capture), Calendar, Parking`; targets ≥ 44×44, fields ≥ 16px; no
   sideways page scroll at 320px. No drag and drop: moves go through the card's "⋯" sheet (Move to Today
   / Tomorrow / To do / Done, Schedule…, Park, Edit, Delete; its own column ticked and disabled). Board =
-  one column at a time; a horizontal swipe changes it (not from a text field, never moves a card), chips
+  one column at a time; a horizontal swipe changes it (from a text field only while it is empty and unfocused, and never focusing it; never moves a card), chips
   filter by project. Today and Calendar ignore that filter; Today has Tomorrow, "Done today (N)" (both
   closed at first) and the day's note. Calendar = Day/Week lists (stored Month = Day), untimed, done,
   then by start; a clock marks timed entries, the times are only in accessible names and the "Add item"

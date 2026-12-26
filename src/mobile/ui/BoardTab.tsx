@@ -14,7 +14,7 @@ const COLUMNS: { id: Column; title: string }[] = [
   { id: 'tomorrow', title: 'Tomorrow' },
 ]
 const SWIPE_MIN = 60
-/** Where a swipe may not start: it belongs to the control. */
+/** Where the finger's movement belongs to the control: a swipe may start there only while it is empty and not focused. */
 const OWN_GESTURE = 'input:not([type=checkbox]), textarea, select'
 
 /** The column last shown, per session: the tab remembers it while the app runs, nothing is stored. */
@@ -53,15 +53,16 @@ function Board({ shown }: { shown: typeof COLUMNS }) {
   const cards = boardColumns(data, today, filterGone ? null : filter, order)[column]
 
   // A swipe is decided on pointerup, from where the one primary pointer began.
-  const start = useRef<{ id: number; x: number; y: number; ex: number; ey: number } | null>(null)
+  const start = useRef<{ id: number; x: number; y: number; ex: number; ey: number; field: HTMLElement | null } | null>(null)
   const swiped = useRef(false)
   const down = (e: PointerEvent) => {
     start.current = null
     swiped.current = false
     const typing = document.activeElement
     if (typing?.matches(OWN_GESTURE) && (typing as HTMLInputElement).value !== '' && body.current?.contains(typing)) return
-    if (!e.isPrimary || (e.target as Element).closest(OWN_GESTURE)) return
-    start.current = { id: e.pointerId, x: e.clientX, y: e.clientY, ex: e.clientX, ey: e.clientY }
+    const field = (e.target as Element).closest<HTMLInputElement>(OWN_GESTURE)
+    if (!e.isPrimary || (field && (field === typing || field.value !== ''))) return
+    start.current = { id: e.pointerId, x: e.clientX, y: e.clientY, ex: e.clientX, ey: e.clientY, field }
   }
   const move = (e: PointerEvent) => {
     const s = start.current
@@ -74,11 +75,15 @@ function Board({ shown }: { shown: typeof COLUMNS }) {
     const dx = s.ex - s.x
     const dy = s.ey - s.y
     if (Math.abs(dx) <= SWIPE_MIN || Math.abs(dx) <= 2 * Math.abs(dy)) return
-    // The click that follows a swipe must not tick or open anything.
+    s.field?.blur() // a mouse focused it on its press
+    // The mouse events and the click that follow a swipe must not focus, tick or open anything.
     swiped.current = true
     setTimeout(() => { swiped.current = false }, 100)
     const next = shown[shown.findIndex((c) => c.id === column) + (dx < 0 ? 1 : -1)]
     if (next) choose(next.id)
+  }
+  const mouseDownCapture = (e: MouseEvent) => {
+    if (swiped.current) e.preventDefault()
   }
   const clickCapture = (e: MouseEvent) => {
     if (!swiped.current) return
@@ -100,7 +105,7 @@ function Board({ shown }: { shown: typeof COLUMNS }) {
       </div>
       <div
         ref={body} className="m-board-cols" onPointerDown={down} onPointerMove={move} onPointerUp={up}
-        onPointerCancel={() => { start.current = null }} onClickCapture={clickCapture}
+        onPointerCancel={() => { start.current = null }} onMouseDownCapture={mouseDownCapture} onClickCapture={clickCapture}
       >
         {cards.length > 0
           ? <ul role="list" className="m-cards">{cards.map((c) => <MobileCard key={c.key} card={c} />)}</ul>

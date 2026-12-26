@@ -282,19 +282,28 @@ async function phoneRun(browser, name, device, shots) {
   check((await columns()) === before, `${name}: a vertical swipe moved a card`)
   said(`a vertical swipe scrolls the Board (${Math.round(scrolled)}px) and moves no card`)
 
-  // Along the first card's title (a swipe that starts in a text field belongs to the field).
-  const across = async (from, to, column) => {
-    const title = await page.locator('.m-card-title').first().boundingBox()
-    const y = title.y + Math.min(title.height / 2, 60)
+  const across = async (from, to, column, start = '.m-card-title') => {
+    const at = await page.locator(start).first().boundingBox()
+    const y = at.y + Math.min(at.height / 2, 60)
     await swipe(cdp, { x: box.x + box.width * from, y }, { x: box.x + box.width * to, y: y + 5 })
     await page.waitForFunction((t) => document.querySelector('.m-segments [aria-checked=true]')?.textContent === t, column, { timeout: 3000 })
       .catch(() => { throw new Error(`${name}: a horizontal swipe did not change the column to ${column}`) })
   }
   await across(0.8, 0.2, 'Today')
   await across(0.2, 0.8, 'To do')
+  // The same from an empty "Add step": no field gets the focus, so no keyboard; a tap still does that.
+  const addStep = '.m-board-cols .m-add-step'
+  const focusedField = () => page.evaluate(() => document.activeElement?.matches('input:not([type=checkbox])') ?? false)
+  await across(0.6, 0.15, 'Today', addStep)
+  check(!(await focusedField()), `${name}: a swipe from "Add step" focused a field`)
+  await across(0.2, 0.7, 'To do', addStep)
+  check(!(await focusedField()), `${name}: a swipe back from "Add step" focused a field`)
+  await page.locator(addStep).first().tap()
+  check(await focusedField(), `${name}: a tap on "Add step" does not focus it`)
+  await page.locator(addStep).first().blur()
   check((await page.getByRole('dialog').count()) === 0, `${name}: a horizontal swipe opened something`)
   check((await columns()) === before, `${name}: a horizontal swipe moved a card`)
-  said('a horizontal swipe changes the column (To do -> Today -> To do) and moves no card')
+  said('a horizontal swipe changes the column (To do -> Today -> To do), also from an empty "Add step", and moves no card')
 
   // --- The tab bar and the focused field, also when the on-screen keyboard takes half the screen ---
   await goTab(page, 'Today')

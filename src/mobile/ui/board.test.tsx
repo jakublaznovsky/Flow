@@ -161,7 +161,7 @@ describe('board tab', () => {
     expect(segment('To do')).toBeChecked()
   })
 
-  it('anything else leaves the column: vertical, short, diagonal, a second finger, an input', async () => {
+  it('anything else leaves the column: vertical, short, diagonal, a second finger', async () => {
     await openBoard()
     swipe(10, 150)
     swipe(-50, 0)
@@ -175,8 +175,51 @@ describe('board tab', () => {
     fireEvent.pointerMove(area(), { clientX: 100, clientY: 300, pointerId: 1, isPrimary: true })
     fireEvent.pointerMove(area(), { clientX: 100, clientY: 300, pointerId: 2, isPrimary: false })
     fireEvent.pointerUp(area(), { clientX: 100, clientY: 300, pointerId: 1, isPrimary: true })
-    swipe(-100, 0, screen.getAllByRole('textbox', { name: 'Add step' })[0])
     expect(segment('To do')).toBeChecked()
+  })
+
+  const addStep = () => screen.getAllByRole('textbox', { name: 'Add step' })[0]
+
+  it('a swipe from an empty text field without focus changes the column', async () => {
+    await openBoard()
+    swipe(-100, 0, addStep())
+    expect(segment('Today')).toBeChecked()
+  })
+
+  it('a swipe from an empty text field leaves it without focus, also where there is no next column', async () => {
+    await openBoard()
+    const field = addStep()
+    swipe(100, 0, field) // To do is the first column
+    expect(fireEvent.mouseDown(field)).toBe(false) // a late mouse event of the swipe: refused, so no focus
+    fireEvent.click(field)
+    // A mouse focuses on its press, before the swipe.
+    fireEvent.pointerDown(field, { clientX: 200, clientY: 300, isPrimary: true })
+    expect(fireEvent.mouseDown(field)).toBe(true)
+    field.focus()
+    fireEvent.pointerMove(field, { clientX: 300, clientY: 300, isPrimary: true })
+    fireEvent.pointerUp(field, { clientX: 300, clientY: 300, isPrimary: true })
+    expect(field).not.toHaveFocus()
+    expect(segment('To do')).toBeChecked()
+  })
+
+  it('a tap on an empty text field focuses it, also right after a swipe', async () => {
+    await openBoard()
+    swipe(100, 0, addStep())
+    await userEvent.click(addStep())
+    expect(addStep()).toHaveFocus()
+  })
+
+  it('a text field with text or with focus keeps its own gesture', async () => {
+    await openBoard()
+    addStep().focus()
+    swipe(-100, 0, addStep())
+    expect(segment('To do')).toBeChecked()
+    expect(addStep()).toHaveFocus()
+    await userEvent.type(addStep(), 'half a step')
+    addStep().blur()
+    swipe(-100, 0, addStep())
+    expect(segment('To do')).toBeChecked()
+    expect(addStep()).toHaveValue('half a step')
   })
 
   it('the click that ends a swipe does not tick or open a card control', async () => {
