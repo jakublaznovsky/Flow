@@ -1,0 +1,178 @@
+import type { ISODate } from '../model/types'
+import type { FileStore } from '../storage/fileStore'
+import { logIssue } from '../storage/flowRepo'
+import { AutomergeFileStore } from '../sync/automergeFileStore'
+import { Connection, createSpace, type SyncStatus } from '../sync/connection'
+import { decodeCode, encodeCode } from '../sync/pairing'
+import { Space } from '../sync/space'
+import { suffixOn } from '../sync/start'
+import type { DocStorage } from '../sync/storage'
+import { SYNC_CODE, type Settings } from '../ui/settings'
+
+/**
+ * The phone's sync session: a space without a folder (`src/sync/start.ts` is the desktop's).
+ * Imports Automerge, so the mobile entry loads this file lazily.
+ *
+ * One session runs at a time, and this file sees to it: opens and stops run one after another, and
+ * an open first stops the session still running (two sessions on one space would overwrite each
+ * other's documents). The caller only has to stop using a session's store before it stops the
+ * session or opens another (its queued saves done): nothing may be written to a stopped one.
+ *
+ * What fails here is logged to `local`'s issue log, then rejects. A connection problem or a refused
+ * code is a status, never an error.
+ */
+
+export interface MobileDeps {
+  storageFor(spaceId: string): DocStorage
+  /** Last good texts; its own root, not the one of `storageFor`. */
+  cacheFor(spaceId: string): DocStorage
+  /** Files of this phone only: the issue log, `deleted/`. */
+  local: FileStore
+  baseUrl: string
+  socket?: (url: string) => WebSocket
+  createSpace?: typeof createSpace
+}
+
+export interface MobileSession {
+  store: AutomergeFileStore
+  status(): SyncStatus
+  onStatus(cb: (s: SyncStatus) => void): () => void
+  code: string
+  /**
+   * Resolves once there is something to show: at once when this phone holds files of the space,
+   * else at the first `synced`. Stays pending when that never comes (`denied`, offline, stopped).
+   */
+  ready: Promise<void>
+  /** Save everything now; rejects (logged) when a document could not be saved. */
+  flush(): Promise<void>
+  /** Save everything and close; the code stays. Never rejects: what could not be saved is logged. */
+  stop(): Promise<void>
+}
+
+const reasonOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ')
+
+let running: MobileSession | null = null
+let queue: Promise<unknown> = Promise.resolve()
+
+/** Runs `op` after the opens and stops before it, whether or not they failed. */
+function inOrder<T>(op: () => Promise<T>): Promise<T> {
+  const result = queue.then(op)
+  queue = result.catch(() => {})
+  return result
+}
+
+/** An open: in order, a failure logged. */
+function opening<T>(local: FileStore, op: () => Promise<T>): Promise<T> {
+  return inOrder(async () => {
+    try {
+      return await op()
+    } catch (e) {
+      await logIssue(local, 'sync', `could not start syncing: ${reasonOf(e)}`)
+      throw e
+    }
+  })
+}
+
+/** Open the space of the stored code, without waiting for the network. Null: not paired (no code, or not one: logged). Rejects when the code or the space cannot be read; the code stays. */
+export function openMobile(settings: Settings, deps: MobileDeps, today: () => ISODate): Promise<MobileSession | null> {
+  return opening(deps.local, async () => {
+    const code = await settings.get<string>(SYNC_CODE)
+    if (!code) return null
+    if (!decodeCode(code)) {
+      await logIssue(deps.local, 'sync', 'the stored pairing code is not valid; not syncing')
+      return null
+    }
+    return start(code, deps, today)
+  })
+}
+
+/** Open the space of `code` (one this phone already holds: merges) and store the code. Null: not a code, nothing changed. Rejects, with the code not kept, when that fails. */
+export function joinMobile(code: string, settings: Settings, deps: MobileDeps, today: () => ISODate): Promise<MobileSession | null> {
+  if (!decodeCode(code)) return Promise.resolve(null)
+  return opening(deps.local, () => startAndStore(code.trim(), settings, deps, today))
+}
+
+/** Make a space on the server, open it and store its code. Rejects when the server cannot be reached. */
+export function startNewMobile(settings: Settings, deps: MobileDeps, today: () => ISODate): Promise<MobileSession> {
+  return opening(deps.local, async () => {
+    const pairing = await (deps.createSpace ?? createSpace)(deps.baseUrl)
+    return startAndStore(encodeCode(pairing), settings, deps, today)
+  })
+}
+
+/** Stop `session` and forget the code; the documents stay on the phone. Rejects, with the session closed, when the code could not be cleared. */
+export function stopMobile(session: MobileSession, settings: Settings): Promise<void> {
+  return inOrder(async () => {
+    await session.stop()
+    if (!running) await settings.set(SYNC_CODE, null) // else the code is that of a session opened since
+  })
+}
+
+async function startAndStore(code: string, settings: Settings, deps: MobileDeps, today: () => ISODate): Promise<MobileSession> {
+  const session = await start(code, deps, today)
+  try {
+    await settings.set(SYNC_CODE, code)
+  } catch (e) {
+    await session.stop()
+    throw e
+  }
+  return session
+}
+
+/** Ids get a suffix first and for as long as the store is used; then the space, the store, the connection. */
+async function start(code: string, deps: MobileDeps, today: () => ISODate): Promise<MobileSession> {
+  await running?.stop()
+  const pairing = decodeCode(code)!
+  const log = (reason: string) => { void logIssue(deps.local, 'sync', reason.replace(/^sync: /, '')) }
+  const suffixOff = suffixOn()
+  let opened: Space | null = null
+  try {
+    const space = opened = await Space.open(pairing.spaceId, deps.storageFor(pairing.spaceId), log)
+    const store = await AutomergeFileStore.open(space, deps.local, deps.cacheFor(pairing.spaceId), today)
+    const conn = new Connection(deps.baseUrl, pairing, space, deps.socket, { onIssue: log })
+    const ready = space.paths().length > 0
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => { conn.onStatus((s) => { if (s === 'synced') resolve() }) })
+    conn.start()
+
+    let stopped: Promise<void> | null = null
+    const close = async () => {
+      try {
+        // Flushed first, while connected, so the last changes are also sent.
+        await store.flush().catch(() => {}) // `space.close` tries again and reports
+        await store.close()
+        conn.stop()
+        await space.close()
+      } catch (e) {
+        log(`could not save the sync state: ${reasonOf(e)}`)
+      } finally {
+        conn.stop()
+        suffixOff()
+        if (running === session) running = null
+      }
+    }
+    const session: MobileSession = {
+      store,
+      code,
+      ready,
+      status: () => conn.status(),
+      onStatus: (cb) => conn.onStatus(cb),
+      flush: async () => {
+        if (stopped) return stopped // a later session may own the documents now
+        try {
+          await store.flush()
+        } catch (e) {
+          log(reasonOf(e))
+          throw e
+        }
+      },
+      stop: () => (stopped ??= close()),
+    }
+    running = session
+    return session
+  } catch (e) {
+    suffixOff()
+    await opened?.close().catch(() => {})
+    throw e
+  }
+}

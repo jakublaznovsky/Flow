@@ -1,7 +1,8 @@
 import * as Automerge from '@automerge/automerge'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Connection, createSpace, rotate, type SyncStatus } from './connection'
-import { decode, encode, fromBase64, toBase64, type Frame } from './protocol'
+import { drain, FakeSocket, serve } from './fakeSocket'
+import { fromBase64, toBase64, type Frame } from './protocol'
 import { Space } from './space'
 import { MemoryDocStorage } from './storage'
 import { indexGenesis } from './twin'
@@ -19,78 +20,8 @@ items:
 ---
 `
 
-/** A WebSocket stand-in driven by the test (the "server" side calls `open`, `deliver`, `drop`). */
-class FakeSocket {
-  static all: FakeSocket[] = []
-  readonly url: string
-  readyState = 0
-  readonly sent: Frame[] = []
-  closedWith: number | null = null
-  onopen: ((e: unknown) => void) | null = null
-  onmessage: ((e: { data: unknown }) => void) | null = null
-  onclose: ((e: { code: number }) => void) | null = null
-  onerror: ((e: unknown) => void) | null = null
-  /** Set by `serve`: frames the client sends go here. */
-  server: ((f: Frame) => void) | null = null
-
-  constructor(url: string) {
-    this.url = url
-    FakeSocket.all.push(this)
-  }
-
-  send(data: string) {
-    if (this.readyState !== 1) throw new Error('not open')
-    const f = decode(data)!
-    this.sent.push(f)
-    this.server?.(f)
-  }
-
-  close(code = 1000) {
-    this.readyState = 3
-    this.closedWith = code
-  }
-
-  open() {
-    this.readyState = 1
-    this.onopen?.({})
-  }
-
-  deliver(f: Frame) {
-    this.onmessage?.({ data: encode(f) })
-  }
-
-  drop(code = 1006) {
-    this.readyState = 3
-    this.onclose?.({ code })
-  }
-}
-
 const factory = (url: string) => new FakeSocket(url) as unknown as WebSocket
 const last = () => FakeSocket.all[FakeSocket.all.length - 1]
-
-/** Let queued microtasks (the fake server's deliveries) run. */
-async function drain() {
-  for (let i = 0; i < 200; i++) await Promise.resolve()
-}
-
-/**
- * Serve `socket` from `server` (a Space standing in for the Durable Object): answers hello with ok,
- * then relays sync frames both ways in later microtasks, like the real server.
- */
-function serve(socket: FakeSocket, server: Space, onFrame?: (f: Frame) => boolean) {
-  socket.server = (f) => {
-    if (onFrame && !onFrame(f)) return
-    if (f.t === 'hello') {
-      queueMicrotask(() => {
-        socket.deliver({ t: 'ok' })
-        server.attach({ send: (doc, msg) => queueMicrotask(() => { if (socket.readyState === 1) socket.deliver({ t: 'sync', doc, msg: toBase64(msg) }) }) })
-      })
-    } else if (f.t === 'sync') {
-      queueMicrotask(() => server.receive(f.doc, fromBase64(f.msg)!))
-    }
-  }
-  socket.open()
-}
 
 /** A storage whose index document says `schema`. */
 function storageWithSchema(schema: number) {

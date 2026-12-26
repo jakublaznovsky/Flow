@@ -57,7 +57,7 @@ export { decodeCode }
  * suffix goes off only when the last one stops.
  */
 let suffixUsers = 0
-function suffixOn(): () => void {
+export function suffixOn(): () => void {
   suffixUsers++
   configureIdSuffix(randomIdSuffix)
   let done = false
