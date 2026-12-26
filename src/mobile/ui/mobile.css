@@ -173,3 +173,14 @@ body { overflow: hidden; overscroll-behavior: none; -webkit-tap-highlight-color:
 .m-welcome > h1 { max-width: 14em; margin: 22vh 0 var(--space-8); font-size: 26px; font-weight: 600; line-height: 1.25; text-wrap: balance; }
 .m-welcome-actions { display: grid; gap: var(--space-3); width: 100%; max-width: 320px; }
 .m-code { display: grid; gap: var(--space-2); text-align: left; padding-bottom: var(--space-2); }
+
+/* ---------- Board ---------- */
+.m-board-bar { position: sticky; top: calc(-1 * var(--space-2)); z-index: 1; display: grid; gap: var(--space-2); margin: calc(-1 * var(--space-2)) calc(-1 * var(--space-4)) var(--space-2); padding: var(--space-2) var(--space-4); background: var(--bg); }
+.m-segments { display: flex; padding: 2px; gap: 2px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-md); }
+.m-segments [role='radio'] { flex: 1; min-width: 0; padding: 0 2px; font-size: 15px; white-space: nowrap; border: 0; border-radius: calc(var(--radius-md) - 2px); background: none; color: var(--text-muted); }
+.m-segments [role='radio'][aria-checked='true'] { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: var(--shadow-sm); }
+.m-chips { display: flex; gap: var(--space-2); margin: 0 calc(-1 * var(--space-4)); padding: 0 var(--space-4); overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.m-chips button { flex: none; max-width: 70vw; padding: 0 var(--space-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface); }
+.m-chips [aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+/* A vertical drag scrolls; a horizontal swipe is ours (decided on pointerup). */
+.m-board-cols { touch-action: pan-y; min-height: 50vh; }

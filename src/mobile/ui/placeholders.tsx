@@ -2,7 +2,6 @@ import { useMobile, type SettingsScreen } from './mobileContext'
 import { Screen } from './Screen'
 
 /** Screens still to come: only their header. */
-export const BoardTab = () => <Screen title="Board" />
 export const CalendarTab = () => <Screen title="Calendar" />
 export const ParkingTab = () => <Screen title="Parking" />
 
