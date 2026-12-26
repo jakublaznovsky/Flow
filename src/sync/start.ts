@@ -3,7 +3,7 @@ import type { ISODate } from '../model/types'
 import type { FileStore } from '../storage/fileStore'
 import { parseInbox } from '../storage/files'
 import { logIssue } from '../storage/flowRepo'
-import type { Settings } from '../ui/settings'
+import { SYNC_CODE, type Settings } from '../ui/settings'
 import { Connection, createSpace, rotate as rotateSecret, type SyncStatus } from './connection'
 import { decodeCode, encodeCode, type Pairing } from './pairing'
 import { isSyncedPath } from './paths'
@@ -17,8 +17,6 @@ import { SyncedFileStore } from './syncedFileStore'
  * `syncCode`; the documents live in the `DocStorage` for the space (the app data dir), never in the
  * Flow folder.
  */
-
-export const SYNC_CODE = 'syncCode'
 
 /** Network seams (tests); default to the real server calls and `WebSocket`. */
 export type SyncDeps = {

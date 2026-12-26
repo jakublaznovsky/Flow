@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { configureIdSuffix, nextTaskId } from '../model/ids'
 import { MemoryFileStore } from '../storage/fileStore'
-import { MemorySettings } from '../ui/settings'
-import { startSync, SYNC_CODE } from './start'
+import { MemorySettings, SYNC_CODE } from '../ui/settings'
+import { startSync } from './start'
 import { MemoryDocStorage } from './storage'
 import { decode, encode, type Frame } from './protocol'
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { decodeKey, encodeKey } from './tauriDocStorage'
+import { decodeKey, encodeKey } from './storageKey'
 
 describe('storage key ↔ file name', () => {
   const keys = ['index', 'f:projects/flow-app.md', 'disk:days/2026-12-07.md', 'f:calendar/2026-W49.md', 'f:projects/Ünïcode Name_x.md', 'f:CON', 'a.']

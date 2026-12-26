@@ -1,0 +1,140 @@
+import { Directory, Filesystem, type Encoding, type FilesystemPlugin } from '@capacitor/filesystem'
+
+/** The part of Capacitor's Filesystem used here (the tests have one in memory). */
+export type FsApi = Pick<FilesystemPlugin, 'readFile' | 'writeFile' | 'deleteFile' | 'readdir' | 'mkdir' | 'rename'>
+
+/** Being written: may be incomplete, so never read or listed. */
+const TMP = '.tmp'
+/** Written completely, not yet in place of the file it replaces. */
+const NEW = '.new'
+
+const directory = Directory.Data
+
+/** Android and iOS reject with these codes (messages differ); the browser version has only a message. */
+const isMissing = (e: unknown) =>
+  codeOf(e) === 'OS-PLUG-FILE-0008' || (codeOf(e) === undefined && /^(File|Folder) does not exist\.$/.test(messageOf(e)))
+const isExisting = (e: unknown) =>
+  codeOf(e) === 'OS-PLUG-FILE-0010' || (codeOf(e) === undefined && messageOf(e) === 'Current directory does already exist.')
+const codeOf = (e: unknown) => (e as { code?: string } | null)?.code
+const messageOf = (e: unknown) => (e as { message?: string } | null)?.message ?? ''
+
+/** True for a name `NativeFiles` needs for itself. */
+export const isReserved = (path: string) => path.endsWith(TMP) || path.endsWith(NEW)
+
+/**
+ * Files under one folder of the app's private data (`Directory.Data`). Contents are text in
+ * `encoding`, or base64 without one.
+ *
+ * The plugin's `rename` is not atomic: on Android and iOS it deletes the target, then moves. So a
+ * write goes `x.tmp` → `x.new` → `x`, and a read takes `x.new` first. If the app is killed at any
+ * point, `x` or a complete `x.new` is there, and an incomplete file only ever has the name `x.tmp`.
+ *
+ * Work on one path runs in call order. A listing runs alone, because the plugin fails or leaves
+ * files out when they are renamed meanwhile. Only a missing file reads as null; any other error rejects.
+ */
+export class NativeFiles {
+  private readonly root: string
+  private readonly fs: FsApi
+  /** The last operation per path, and the last listing; they never reject. */
+  private readonly tails = new Map<string, Promise<unknown>>()
+  private listing: Promise<unknown> = Promise.resolve()
+  /** Folders made in this run. */
+  private readonly made = new Set<string>()
+  private making: Promise<unknown> = Promise.resolve()
+
+  constructor(root: string, fs: FsApi = Filesystem) {
+    this.root = root
+    this.fs = fs
+  }
+
+  read(path: string, encoding?: Encoding): Promise<string | null> {
+    return this.onPath(path, () => this.readNow(path, encoding))
+  }
+
+  write(path: string, data: string, encoding?: Encoding): Promise<void> {
+    return this.onPath(path, () => this.writeNow(path, data, encoding))
+  }
+
+  /** Replaces the contents with `change(contents)`, with no other operation on the path in between. */
+  update(path: string, change: (data: string | null) => string, encoding?: Encoding): Promise<void> {
+    return this.onPath(path, async () => this.writeNow(path, change(await this.readNow(path, encoding)), encoding))
+  }
+
+  remove(path: string): Promise<void> {
+    return this.onPath(path, async () => {
+      for (const p of [path + NEW, path]) {
+        await this.fs.deleteFile({ path: this.full(p), directory }).catch((e) => { if (!isMissing(e)) throw e })
+      }
+    })
+  }
+
+  /** The names of the files directly in `dir` ('' = the root folder). */
+  list(dir: string): Promise<string[]> {
+    const result = Promise.all([this.listing, ...this.tails.values()]).then(async () => {
+      try {
+        const { files } = await this.fs.readdir({ path: dir === '' ? this.root : this.full(dir), directory })
+        const names = files.filter((f) => f.type === 'file' && !f.name.endsWith(TMP))
+          .map((f) => (f.name.endsWith(NEW) ? f.name.slice(0, -NEW.length) : f.name))
+        return [...new Set(names)]
+      } catch (e) {
+        if (isMissing(e)) return []
+        throw e
+      }
+    })
+    this.listing = result.catch(() => {})
+    return result
+  }
+
+  // --- internals ---------------------------------------------------------------------------------
+
+  private full(path: string): string {
+    return `${this.root}/${path}`
+  }
+
+  private onPath<T>(path: string, op: () => Promise<T>): Promise<T> {
+    const result = Promise.all([this.listing, this.tails.get(path)]).then(op)
+    const tail = result.catch(() => {}).then(() => { if (this.tails.get(path) === tail) this.tails.delete(path) })
+    this.tails.set(path, tail)
+    return result
+  }
+
+  private async readNow(path: string, encoding?: Encoding): Promise<string | null> {
+    const pending = await this.readFile(path + NEW, encoding)
+    if (pending === null) return this.readFile(path, encoding)
+    // Finish the interrupted write, so that the next one cannot lose it. If it fails, `x.new` stays.
+    await this.rename(path + NEW, path).catch(() => {})
+    return pending
+  }
+
+  private async readFile(path: string, encoding?: Encoding): Promise<string | null> {
+    try {
+      return (await this.fs.readFile({ path: this.full(path), directory, encoding })).data as string // a Blob only for files stored as one
+    } catch (e) {
+      if (isMissing(e)) return null
+      throw e
+    }
+  }
+
+  private async writeNow(path: string, data: string, encoding?: Encoding): Promise<void> {
+    const full = this.full(path)
+    await this.makeDir(full.slice(0, full.lastIndexOf('/')))
+    await this.fs.writeFile({ path: full + TMP, data, directory, encoding })
+    await this.rename(path + TMP, path + NEW)
+    await this.rename(path + NEW, path)
+  }
+
+  private rename(from: string, to: string): Promise<void> {
+    return this.fs.rename({ from: this.full(from), to: this.full(to), directory, toDirectory: directory })
+  }
+
+  /** One at a time: two overlapping calls for the same new folder make one of them fail on Android. */
+  private makeDir(path: string): Promise<void> {
+    const result = this.making.then(async () => {
+      if (this.made.has(path)) return
+      await this.fs.mkdir({ path, directory, recursive: true }).catch((e) => { if (!isExisting(e)) throw e })
+      this.made.add(path)
+    })
+    this.making = result.catch(() => {})
+    return result
+  }
+}
