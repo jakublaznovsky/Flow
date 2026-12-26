@@ -26,7 +26,7 @@ export type FakeSession = MobileSession & { files: Record<string, string>; setSt
 /**
  * A phone in memory with a fake sync session (tests only). `files`: what the space holds; with
  * `code` the phone is already paired. A session opened from the stored code is ready at once, a
- * joined or new one when the test calls `setReady`. `log` lists the calls in order; `fail` makes
+ * joined or new one when the test calls `setReady` (only a join waits for it). `log` lists the calls in order; `fail` makes
  * the named call reject.
  */
 export function fakeHost({ files = {}, code, now = new Date(2026, 11, 7, 10, 0) }: { files?: Record<string, string>; code?: string; now?: Date } = {}) {

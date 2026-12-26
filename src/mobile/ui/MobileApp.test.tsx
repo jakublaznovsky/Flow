@@ -136,9 +136,8 @@ describe('welcome', () => {
     expect(await screen.findByText('Offline — changes will sync later')).toBeInTheDocument()
     phone.fail.clear()
     await userEvent.click(button('Start a new Flow'))
-    await waitFor(() => expect(phone.sessions).toHaveLength(1))
-    phone.sessions[0].setReady()
-    await todayTab()
+    await todayTab() // without waiting for the server
+    expect(phone.sessions).toHaveLength(1)
   })
 
   it('Cancel while the server does not answer: joining works at once, and a late answer is closed', async () => {
@@ -178,6 +177,30 @@ describe('welcome', () => {
     await waitFor(() => expect(phone.sessions).toHaveLength(1))
   })
 
+  it('the other buttons wait while scanning', async () => {
+    const phone = fakeHost()
+    let scanned = (_: string | null) => {}
+    phone.host.scan = () => new Promise((resolve) => { scanned = resolve })
+    render(<MobileApp host={phone.host} />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Scan code' }))
+    for (const b of screen.getAllByRole('button')) expect(b).toBeDisabled()
+    await act(async () => scanned(null))
+    for (const b of screen.getAllByRole('button')) expect(b).toBeEnabled()
+  })
+
+  it('Cancel while the sync code still loads: nothing is joined', async () => {
+    const phone = await unpaired()
+    const load = phone.host.load
+    let loaded = () => {}
+    phone.host.load = async () => { await new Promise<void>((resolve) => { loaded = resolve }); return load() }
+    await join()
+    await settle()
+    await userEvent.click(button('Cancel'))
+    loaded()
+    await settle()
+    expect(phone.log).not.toContain('join')
+  })
+
   it('back closes the code field', async () => {
     const phone = await unpaired()
     await userEvent.click(button('Enter code'))
@@ -189,7 +212,123 @@ describe('welcome', () => {
   })
 })
 
+describe('a stored code the phone reports as missing (a locked Keychain)', () => {
+  async function locked() {
+    const phone = fakeHost({ files: files(), code: CODE })
+    const get = phone.settings.get.bind(phone.settings)
+    phone.settings.get = async () => undefined
+    render(<MobileApp host={phone.host} />)
+    await screen.findByRole('button', { name: 'Enter code' })
+    return { phone, unlock: () => { phone.settings.get = get } }
+  }
+
+  it('is looked for again on resume', async () => {
+    const { phone, unlock } = await locked()
+    unlock()
+    act(() => phone.resume())
+    await todayTab()
+    expect(phone.sessions[0].code).toBe(CODE)
+  })
+
+  it('resume with truly no code keeps the typed text', async () => {
+    const phone = await unpaired()
+    await userEvent.click(button('Enter code'))
+    await userEvent.type(screen.getByRole('textbox'), 'flow1.')
+    act(() => phone.resume())
+    await settle()
+    expect(phone.log).toEqual(['open', 'open'])
+    expect(screen.getByRole('textbox')).toHaveValue('flow1.')
+  })
+
+  it('a read that rejects on resume shows Try again', async () => {
+    const { phone } = await locked()
+    phone.fail.add('open')
+    act(() => phone.resume())
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument()
+  })
+
+  it('Start a new Flow opens it instead of overwriting it', async () => {
+    const { phone, unlock } = await locked()
+    unlock()
+    await userEvent.click(button('Start a new Flow'))
+    await todayTab()
+    expect(phone.log).not.toContain('new')
+    expect(phone.sessions[0].code).toBe(CODE)
+  })
+
+  it('joining another code opens it too', async () => {
+    const { phone, unlock } = await locked()
+    unlock()
+    await join(OTHER_CODE)
+    await todayTab()
+    expect(phone.log).not.toContain('join')
+    expect(await phone.settings.get(SYNC_CODE)).toBe(CODE)
+  })
+
+  it('Cancel during that look keeps the code', async () => {
+    const { phone, unlock } = await locked()
+    unlock()
+    const load = phone.host.load
+    let opened = () => {}
+    phone.host.load = async () => {
+      const m = await load()
+      return { ...m, openMobile: async (...args) => {
+        const s = await m.openMobile(...args)
+        await new Promise<void>((resolve) => { opened = resolve })
+        return s
+      } }
+    }
+    await userEvent.click(button('Start a new Flow'))
+    await settle()
+    await userEvent.click(button('Cancel'))
+    opened()
+    await settle()
+    expect(phone.sessions[0].stopped).toBe(true)
+    expect(phone.log).not.toContain('stop')
+    expect(await phone.settings.get(SYNC_CODE)).toBe(CODE)
+  })
+
+  it('is not opened again after Stop syncing, even when it could not be cleared', async () => {
+    const phone = await paired()
+    phone.fail.add('stop')
+    await act(() => ctx.stopSyncing())
+    act(() => phone.resume())
+    await settle()
+    await welcome()
+    expect(phone.log.filter((l) => l === 'open')).toHaveLength(1)
+  })
+})
+
 describe('opening', () => {
+  it('a stored code opens at once, also offline with no documents', async () => {
+    const phone = fakeHost({ code: CODE })
+    const load = phone.host.load
+    phone.host.load = async () => {
+      const m = await load()
+      return { ...m, openMobile: async (...args) => {
+        const s = (await m.openMobile(...args))!
+        phone.sessions[0].setStatus('offline')
+        return { ...s, ready: new Promise<void>(() => {}) }
+      } }
+    }
+    render(<MobileApp host={phone.host} />)
+    await todayTab()
+    expect(ctx.status).toBe('offline')
+  })
+
+  it('data that cannot be loaded: one log line and Try again, which loads it again', async () => {
+    const phone = fakeHost({ files: files(), code: CODE })
+    const get = phone.settings.get.bind(phone.settings)
+    phone.settings.get = async (key) => { if (key === 'columnOrder') throw new Error('disk gone'); return get(key) }
+    render(<StrictMode><MobileApp host={phone.host} /></StrictMode>)
+    const again = await screen.findByRole('button', { name: 'Try again' })
+    expect(phone.local.files['flow-issues.log'].trim().split('\n')).toEqual([expect.stringContaining('disk gone')])
+    phone.settings.get = get
+    await userEvent.click(again)
+    expect(await screen.findByText('Now')).toBeInTheDocument()
+    expect(phone.sessions).toHaveLength(1)
+  })
+
   it('opens one session under StrictMode, whose back button works once', async () => {
     const phone = fakeHost({ files: files(), code: CODE })
     render(<StrictMode><MobileApp host={phone.host} /></StrictMode>)

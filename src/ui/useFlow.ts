@@ -157,6 +157,9 @@ export function useFlow(store: FileStore, settings: Settings, now: () => Date = 
   }, [store])
   applyRef.current = apply
 
+  /** The current store's first load; rejects when it failed (then `data` stays null). */
+  const loaded = useCallback((): Promise<void> => loading.current, [])
+
   /** Resolves once everything applied so far has been written or has failed to (logged). Never rejects; also works after an unmount. */
   const saved = useCallback(async (): Promise<void> => {
     await loading.current.catch(() => {})
@@ -202,5 +205,5 @@ export function useFlow(store: FileStore, settings: Settings, now: () => Date = 
     if (data) apply((d) => promoteScheduled(d, today))
   }, [data, today, apply])
 
-  return { data, today, filter, setFilter, order, setOrder, lastProject, remember, apply, removeProject, refreshToday, saved }
+  return { data, today, filter, setFilter, order, setOrder, lastProject, remember, apply, removeProject, refreshToday, loaded, saved }
 }

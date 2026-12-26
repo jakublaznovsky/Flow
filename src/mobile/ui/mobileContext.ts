@@ -35,7 +35,7 @@ export interface MobileCtx {
   closeScreen(): void
   /** Write the last edits, stop and forget the code (the documents stay); the welcome shows at once. */
   stopSyncing(): Promise<void>
-  /** Write the last edits, then sync with `code` instead. False: not a code (nothing changes), or it failed (the stored code is opened again). */
+  /** Write the last edits, then sync with `code` instead (offered only while the status is `denied`). True: accepted for joining; when the server then refuses it, that ends on the welcome. False: not a code (nothing changes), or it failed (the stored code is opened again). */
   joinWithCode(code: string): Promise<boolean>
 }
 

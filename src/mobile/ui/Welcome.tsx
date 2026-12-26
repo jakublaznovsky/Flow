@@ -36,18 +36,18 @@ export function WelcomeActions({ note, scan, onJoin, onStart }: {
     <div className="m-welcome-actions">
       {note && <p className="m-muted" role="status">{SYNC_STATUS_TEXT[note]}</p>}
       {scan && <button type="button" className="m-hit m-btn is-primary" disabled={scanning} onClick={() => void onScan()}>Scan code</button>}
-      <button type="button" className={`m-hit m-btn${scan || entering ? '' : ' is-primary'}`} aria-expanded={entering} onClick={() => setEntering((e) => !e)}>Enter code</button>
-      {entering && <CodeForm onJoin={onJoin} />}
-      <button type="button" className="m-hit m-btn" onClick={onStart}>Start a new Flow</button>
+      <button type="button" className={`m-hit m-btn${scan || entering ? '' : ' is-primary'}`} disabled={scanning} aria-expanded={entering} onClick={() => setEntering((e) => !e)}>Enter code</button>
+      {entering && <CodeForm onJoin={onJoin} disabled={scanning} />}
+      <button type="button" className="m-hit m-btn" disabled={scanning} onClick={onStart}>Start a new Flow</button>
     </div>
   )
 }
 
 /** A field for a pairing code; Join waits until it holds one. */
-export function CodeForm({ onJoin }: { onJoin(code: string): void }) {
+export function CodeForm({ onJoin, disabled = false }: { onJoin(code: string): void; disabled?: boolean }) {
   const [text, setText] = useState('')
   const id = useId()
-  const valid = decodeCode(text) !== null
+  const valid = !disabled && decodeCode(text) !== null
   return (
     <form className="m-code" onSubmit={(e) => { e.preventDefault(); if (valid) onJoin(text.trim()) }}>
       <label htmlFor={id}>Pairing code</label>

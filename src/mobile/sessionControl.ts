@@ -15,7 +15,7 @@ export type Phase =
   | { at: 'failed' }
   /** Not paired. `note`: why the last try ended, as a sync status. */
   | { at: 'welcome'; note: SyncStatus | null }
-  /** Waiting for the space; `session` once there is a connection. */
+  /** Waiting for the first files of a joined space; `session` once there is a connection. */
   | { at: 'joining'; session: MobileSession | null }
   | { at: 'open'; session: MobileSession }
 
@@ -38,6 +38,11 @@ export class SessionControl {
   /** Counts what the user asked for; work begun for an earlier one must not change the phase. */
   private turn = 0
   private abandon: () => void = () => {}
+  /**
+   * No stored code was read, and none stored since. iOS also reports a code it cannot read (a locked
+   * Keychain) as missing, so it is looked for again on resume and before another one is stored.
+   */
+  private unsure = false
 
   constructor(host: MobileHost) {
     this.host = host
@@ -57,6 +62,14 @@ export class SessionControl {
     void this.inOrder(() => this.openStored(this.turn))
   }
 
+  /** The app is back: try again to read what could not be read. A welcome only changes when that finds something. */
+  resume(): void {
+    this.retry()
+    if (this.phase.at !== 'welcome') return
+    const turn = this.turn
+    void this.inOrder(async () => { if (turn === this.turn) await this.foundStored(turn) })
+  }
+
   retry(): void {
     if (this.phase.at !== 'failed') return
     const turn = ++this.turn
@@ -64,13 +77,13 @@ export class SessionControl {
     void this.inOrder(() => this.openStored(turn))
   }
 
-  /** Join the space of `code`, also from a running session. False: not a code, or it failed. */
+  /** Join the space of `code`, also from a running session. True: accepted, the space is on its way (a later refusal ends on the welcome). */
   async join(code: string): Promise<boolean> {
     if (!decodeCode(code)) {
       if (this.phase.at === 'welcome') this.show({ at: 'welcome', note: 'denied' })
       return false
     }
-    return this.begin('denied', (m) => m.joinMobile(code, this.host.settings, this.host.deps, this.today))
+    return this.begin('denied', (m) => m.joinMobile(code, this.host.settings, this.host.deps, this.today), (s) => this.waitFor(s))
   }
 
   startNew(): Promise<boolean> {
@@ -82,7 +95,7 @@ export class SessionControl {
         this.abandon = () => { left = true; resolve(null) }
         made.then((s) => { if (left) void this.forget(s); else resolve(s) }, reject)
       })
-    })
+    }, (s) => this.open(s))
   }
 
   /** Stop syncing (or leave a join) and forget the code; the documents stay on the phone. */
@@ -109,30 +122,57 @@ export class SessionControl {
     try {
       const session = await (await this.load()).openMobile(this.host.settings, this.host.deps, this.today)
       this.current = session
+      this.unsure = session === null
       if (turn !== this.turn) return
-      if (session) await this.enter(session)
+      if (session) this.open(session)
       else this.show({ at: 'welcome', note: null })
     } catch {
       if (turn === this.turn) this.show({ at: 'failed' })
     }
   }
 
-  private begin(failed: SyncStatus, make: (m: SessionModule) => Promise<MobileSession | null>): Promise<boolean> {
+  /** Look for the stored code again when none could be read before. True when that settles it: opened, not readable, or the user has moved on. */
+  private async foundStored(turn: number): Promise<boolean> {
+    if (!this.unsure) return false
+    try {
+      const session = await (await this.load()).openMobile(this.host.settings, this.host.deps, this.today)
+      if (turn !== this.turn) {
+        await session?.stop() // its code stays
+        return true
+      }
+      if (!session) return false
+      this.current = session
+      this.unsure = false
+      this.open(session)
+    } catch {
+      if (turn === this.turn) this.show({ at: 'failed' })
+    }
+    return true
+  }
+
+  private begin(failed: SyncStatus, make: (m: SessionModule) => Promise<MobileSession | null>, enter: (s: MobileSession) => void | Promise<void>): Promise<boolean> {
     const turn = ++this.turn
+    this.abandon()
     this.show({ at: 'joining', session: null })
     return this.inOrder(async () => {
       if (turn !== this.turn) return false
+      if (await this.foundStored(turn)) return false
       const before = this.current
+      const unsure = this.unsure
       try {
         await this.saved()
-        const session = await make(await this.load())
+        const m = await this.load()
+        if (turn !== this.turn) return false
+        this.unsure = false // `make` may store a code, which must stay forgotten when the user leaves
+        const session = await make(m)
         if (!session) return false // left meanwhile
         this.current = session
         if (turn !== this.turn) return false
-        await this.enter(session)
+        await enter(session)
         return true
       } catch {
         if (turn !== this.turn) return false
+        this.unsure = unsure
         // The session before may be stopped by now: open the stored code again.
         if (before) await this.openStored(turn)
         else this.show({ at: 'welcome', note: failed })
@@ -141,8 +181,12 @@ export class SessionControl {
     })
   }
 
+  private open(session: MobileSession): void {
+    this.show({ at: 'open', session })
+  }
+
   /** Wait for `ready`, watching for a refused code: with nothing to show, that ends the join. */
-  private async enter(session: MobileSession): Promise<void> {
+  private async waitFor(session: MobileSession): Promise<void> {
     const waiting = () => this.phase.at === 'joining' && this.phase.session === session
     const check = (status: SyncStatus) => {
       if (status !== 'denied' && status !== 'outdated') return
@@ -153,7 +197,7 @@ export class SessionControl {
     const off = session.onStatus(check)
     void session.ready.then(() => {
       off()
-      if (waiting()) this.show({ at: 'open', session })
+      if (waiting()) this.open(session)
     })
     await null // a space the phone holds is ready already, whatever the server says
     check(session.status())

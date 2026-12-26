@@ -14,10 +14,11 @@ export function MobileApp({ host }: { host: MobileHost }) {
   const phase = useSyncExternalStore(control.subscribe, () => control.phase)
   const joining = useSyncStatus(phase.at === 'joining' ? phase.session : null)
   const back = useBackStack(host.onBack)
+  const [reloads, setReloads] = useState(0)
 
   useEffect(() => {
     control.start()
-    const offs = [host.onPause(() => void control.pause()), host.onResume(() => control.retry())]
+    const offs = [host.onPause(() => void control.pause()), host.onResume(() => control.resume())]
     return () => { for (const off of offs) off() }
   }, [control, host])
 
@@ -33,7 +34,7 @@ export function MobileApp({ host }: { host: MobileHost }) {
         </Welcome>
       )
       case 'joining': return <Welcome><Joining status={joining} onCancel={() => void control.leave()} /></Welcome>
-      case 'open': return <Shell host={host} control={control} session={phase.session} opening={<Opening />} />
+      case 'open': return <Shell key={reloads} host={host} control={control} session={phase.session} opening={<Opening />} onReload={() => setReloads((n) => n + 1)} />
     }
   }
   return <BackContext value={back}>{screen()}</BackContext>

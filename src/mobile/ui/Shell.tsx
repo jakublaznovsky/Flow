@@ -1,9 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { logIssue } from '../../storage/flowRepo'
 import { useFlow } from '../../ui/useFlow'
 import type { MobileHost } from '../host'
 import type { MobileSession } from '../session'
 import type { SessionControl } from '../sessionControl'
 import { MobileContext, type MobileCtx, type SettingsScreen, type Sheet, type Tab } from './mobileContext'
+import { OpenFailed } from './OpenFailed'
 import { BoardTab, CalendarTab, ParkingTab, SettingsScreens, Sheets } from './placeholders'
 import { TabBar } from './TabBar'
 import { TodayTab } from './TodayTab'
@@ -12,24 +14,34 @@ import { useSyncStatus } from './useSyncStatus'
 
 const TAB = { today: TodayTab, board: BoardTab, calendar: CalendarTab, parking: ParkingTab }
 
-/** The app on one session: a tab or a Settings screen, the tab bar, and at most one sheet. */
-export function Shell({ host, control, session, opening }: { host: MobileHost; control: SessionControl; session: MobileSession; opening: ReactNode }) {
+/** The app on one session: a tab or a Settings screen, the tab bar, and at most one sheet. `onReload` mounts it anew. */
+export function Shell({ host, control, session, opening, onReload }: { host: MobileHost; control: SessionControl; session: MobileSession; opening: ReactNode; onReload(): void }) {
   const flow = useFlow(session.store, host.settings, host.now)
   const status = useSyncStatus(session)
   const [tab, setTab] = useState<Tab>('today')
   const [screen, setScreen] = useState<SettingsScreen | null>(null)
   const [sheet, setSheet] = useState<Sheet>(null)
-  const { saved, refreshToday, data } = flow
+  const [failed, setFailed] = useState(false)
+  const { loaded, saved, refreshToday, data } = flow
 
   // Kept after the unmount: the last edits are written before the session stops.
   useEffect(() => { control.saved = saved }, [control, saved])
+  useEffect(() => {
+    let gone = false
+    loaded().catch((e) => {
+      if (gone) return
+      void logIssue(host.deps.local, 'data', `could not be loaded: ${e instanceof Error ? e.message : String(e)}`)
+      setFailed(true)
+    })
+    return () => { gone = true }
+  }, [host, loaded])
   useEffect(() => host.onResume(refreshToday), [host, refreshToday])
 
   const closeScreen = () => setScreen((s) => (s === 'settings' ? null : s && 'settings'))
   useBack(screen !== null, closeScreen)
   useBack(screen !== null && screen !== 'settings', closeScreen)
 
-  if (!data) return opening
+  if (!data) return failed ? <OpenFailed onRetry={onReload} /> : opening
   const ctx: MobileCtx = {
     flow: { ...flow, data },
     settings: host.settings,
