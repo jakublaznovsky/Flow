@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { seedFiles } from '../../devSeed'
-import { deleteTask, editTask } from '../../model/tasks'
+import { editTask } from '../../model/tasks'
 import type { FlowData } from '../../model/types'
 import type { MemoryFileStore } from '../../storage/fileStore'
 import { CODE, fakeHost } from './fakeHost'
@@ -20,6 +20,7 @@ const DAY = `days/${TODAY}.md`
 const FLOW = 'projects/flow-app.md'
 const WEEK_VIEW = 'Build the week view'
 
+const withoutWeekView = () => seedFiles(TODAY)[FLOW].replace(/ {2}- id: t3\n[^]*?(?= {2}- id: t4)/, '')
 const button = (name: string) => screen.getByRole('button', { name })
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 5)) })
 const card = (title: string) => screen.getByText(title).closest('li')!
@@ -109,6 +110,9 @@ describe('menu', () => {
     expect(items.map((b) => b.textContent)).toEqual(['Move to Today', 'Move to Tomorrow', 'Move to To do', 'Move to Done', 'Schedule…', 'Park', 'Edit', 'Delete'])
     for (const b of items) expect(b).toHaveClass('m-hit')
     expect(items.filter((b) => b.hasAttribute('disabled')).map((b) => b.textContent)).toEqual(['Move to Today'])
+    expect(button('Move to Today')).toHaveAttribute('aria-current', 'true')
+    expect(button('Move to Today').querySelector('svg')).not.toBeNull()
+    expect(button('Park').querySelector('svg')).toBeNull()
   })
 
   it('Move to Tomorrow: it leaves Today and is in Tomorrow; To do clears the day, both keep the time', async () => {
@@ -183,10 +187,11 @@ describe('menu', () => {
   })
 
   it('closes when another device deletes the task', async () => {
-    await open()
+    const { remote } = await open()
     await menu(WEEK_VIEW)
-    act(() => ctx.flow.apply((d) => deleteTask(d, 'flow-app/t3')))
-    expect(screen.queryByRole('dialog')).toBeNull()
+    await remote(FLOW, withoutWeekView())
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.queryByText(WEEK_VIEW)).toBeNull()
   })
 })
 
@@ -221,12 +226,12 @@ describe('edit', () => {
   })
 
   it('stays open when the task is deleted elsewhere, with Save disabled', async () => {
-    await open()
+    const { remote } = await open()
     await menu(WEEK_VIEW, 'Edit')
     await userEvent.type(title(), '!')
-    act(() => ctx.flow.apply((d) => deleteTask(d, 'flow-app/t3')))
+    await remote(FLOW, withoutWeekView())
+    await waitFor(() => expect(button('Save')).toBeDisabled())
     expect(title()).toHaveValue(`${WEEK_VIEW}!`)
-    expect(button('Save')).toBeDisabled()
   })
 
   it('saving with nothing changed leaves a remote rename alone', async () => {

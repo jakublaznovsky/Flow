@@ -120,7 +120,13 @@ export class SessionControl {
 
   /** The app goes to the background: everything typed (`beforePause`) or applied so far reaches the disk. */
   async pause(): Promise<void> {
-    for (const cb of this.unapplied) cb()
+    for (const cb of this.unapplied) {
+      try {
+        cb()
+      } catch (e) {
+        void this.log(`typed text could not be applied: ${reasonOf(e)}`)
+      }
+    }
     const session = this.current
     await this.saved()
     await session?.flush().catch(() => {}) // logged by the session

@@ -449,6 +449,19 @@ describe('the app', () => {
     expect(phone.sessions[0].files[PROJECT]).toContain('Last')
   })
 
+  it('pause stores and logs, also when something typed cannot be applied', async () => {
+    const phone = await paired()
+    await settle()
+    phone.log.length = 0
+    const second = vi.fn()
+    ctx.beforePause(() => { throw new Error('no text') })
+    ctx.beforePause(second)
+    act(() => phone.pause())
+    await waitFor(() => expect(phone.log).toContain('flush'))
+    expect(second).toHaveBeenCalledOnce()
+    expect(phone.local.files['flow-issues.log']).toContain('no text')
+  })
+
   it('a refused code later keeps the app open, with its status', async () => {
     const phone = await paired()
     act(() => phone.sessions[0].setStatus('denied'))

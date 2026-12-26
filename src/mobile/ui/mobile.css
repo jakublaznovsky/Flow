@@ -126,7 +126,7 @@ body { overflow: hidden; overscroll-behavior: none; -webkit-tap-highlight-color:
   padding: 10px var(--space-2); border: 0; border-radius: var(--radius-md); background: none; text-align: left;
 }
 .m-menu button:active { background: var(--surface-hover); }
-.m-menu button:disabled { color: var(--text-faint); background: none; }
+.m-menu button:disabled { display: flex; align-items: center; justify-content: space-between; color: var(--text-muted); background: none; }
 .m-menu .is-danger { color: var(--danger); }
 .m-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
 .m-form label { display: grid; gap: var(--space-1); color: var(--text-muted); font-size: 14px; }
