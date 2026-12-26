@@ -120,6 +120,53 @@ body { overflow: hidden; overscroll-behavior: none; -webkit-tap-highlight-color:
 .m-disclosure [aria-expanded='true'] svg { transform: rotate(90deg); }
 .m-note { display: block; margin-top: var(--space-3); min-height: 112px; line-height: 1.5; resize: none; field-sizing: content; }
 
+/* ---------- Settings ---------- */
+.m-setting { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); margin-bottom: var(--space-6); }
+.m-setting h2, .m-projects h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.m-setting .m-code { padding: var(--space-1) 0 var(--space-3); }
+.m-hint { font-size: 14px; line-height: 1.4; }
+.m-link { margin: 0 0 var(--space-6); font-size: 16px; font-weight: 600; }
+.m-link button {
+  display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 10px var(--space-3) 10px var(--space-4);
+  border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow-sm);
+  text-align: left; font-weight: inherit;
+}
+.m-link button:active { background: var(--surface-hover); }
+.m-link svg { flex: none; color: var(--text-muted); }
+.m-version { font-size: 14px; text-align: center; font-variant-numeric: tabular-nums; }
+.m-show-code { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); padding-bottom: var(--space-3); }
+.m-show-code code {
+  padding: 10px var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-2);
+  font-size: 14px; line-height: 1.5; -webkit-user-select: all; user-select: all;
+}
+/* The code brings its own white margin, also in the dark theme. */
+.sync-qr { justify-self: center; width: min(100%, 260px); border-radius: var(--radius-md); }
+.m-projects { margin-top: var(--space-5); }
+.m-projects h2 { margin-bottom: var(--space-2); }
+.m-projects li { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4); }
+.m-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+.m-project-title { flex: 1; min-width: 0; padding: var(--space-2) 0; line-height: 1.35; }
+.m-log { margin: 0; padding: 0; list-style: none; font-size: 13px; line-height: 1.5; -webkit-user-select: text; user-select: text; }
+.m-log li { padding: var(--space-2) 0; border-bottom: 1px solid var(--border); white-space: pre-wrap; }
+
+/* src/ui/DeleteDialog.tsx, outside .m-app. */
+.modal-backdrop {
+  position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; background: var(--backdrop); overflow-wrap: anywhere;
+  padding: calc(var(--space-4) + var(--m-top)) calc(var(--space-4) + var(--m-right)) calc(var(--space-4) + var(--m-bottom)) calc(var(--space-4) + var(--m-left));
+}
+.modal {
+  width: min(400px, 100%); max-height: 100%; overflow-y: auto; padding: var(--space-5); border: 1px solid var(--border);
+  border-radius: 16px; background: var(--surface); box-shadow: var(--shadow-lg);
+}
+.modal h2 { margin: 0 0 var(--space-2); font-size: 18px; font-weight: 600; }
+.modal p { margin: 0 0 var(--space-5); color: var(--text-muted); line-height: 1.5; }
+.modal-actions { display: flex; justify-content: flex-end; gap: var(--space-3); }
+.modal .btn {
+  min-width: 88px; min-height: 44px; padding: 10px var(--space-4); touch-action: manipulation;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface); font-weight: 500;
+}
+.modal .btn-danger { border-color: var(--danger); background: var(--danger); color: var(--on-accent); }
+
 /* ---------- Card sheets ---------- */
 .m-menu { display: grid; margin: 0 calc(-1 * var(--space-2)); }
 .m-menu button {

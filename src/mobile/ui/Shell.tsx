@@ -9,8 +9,10 @@ import { MobileContext, type MobileCtx, type SettingsScreen, type Sheet, type Ta
 import { OpenFailed } from './OpenFailed'
 import { BoardTab } from './BoardTab'
 import { CalendarTab } from './CalendarTab'
+import { IssueLog } from './IssueLog'
+import { MobileSettings } from './MobileSettings'
 import { ParkingTab } from './ParkingTab'
-import { SettingsScreens } from './placeholders'
+import { ProjectsScreen } from './ProjectsScreen'
 import { Sheets } from './Sheets'
 import { TabBar } from './TabBar'
 import { TodayTab } from './TodayTab'
@@ -18,6 +20,7 @@ import { useBack } from './useBackStack'
 import { useSyncStatus } from './useSyncStatus'
 
 const TAB = { today: TodayTab, board: BoardTab, calendar: CalendarTab, parking: ParkingTab }
+const SCREEN = { settings: MobileSettings, projects: ProjectsScreen, issues: IssueLog }
 
 /** The app on one session: a tab or a Settings screen, the tab bar, and at most one sheet. `onReload` mounts it anew. */
 export function Shell({ host, control, session, opening, onReload }: { host: MobileHost; control: SessionControl; session: MobileSession; opening: ReactNode; onReload(): void }) {
@@ -61,12 +64,12 @@ export function Shell({ host, control, session, opening, onReload }: { host: Mob
     stopSyncing: () => control.leave(),
     joinWithCode: (code) => control.join(code),
   }
-  const TabScreen = TAB[tab]
+  const Showing = screen ? SCREEN[screen] : TAB[tab]
   return (
     <MobileContext value={ctx}>
       <div className="m-app">
         <div className="m-screen" key={screen ?? tab}>
-          {screen ? <SettingsScreens screen={screen} /> : <TabScreen />}
+          <Showing />
         </div>
         {/* flushSync: the field gets the focus within the tap; only then does iOS show the keyboard. */}
         <TabBar tab={tab} onTab={(t) => { setScreen(null); setTab(t) }} onCapture={() => flushSync(() => setSheet({ kind: 'capture' }))} />

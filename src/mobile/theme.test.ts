@@ -1,14 +1,16 @@
 import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
-import { applyTheme } from './theme'
+import { applyTheme, currentTheme } from './theme'
 
 it('puts a chosen theme on <html>, and nothing when the phone decides', () => {
   applyTheme('dark')
   expect(document.documentElement.dataset.theme).toBe('dark')
+  expect(currentTheme()).toBe('dark')
   applyTheme('light')
   expect(document.documentElement.dataset.theme).toBe('light')
   applyTheme(undefined)
   expect(document.documentElement).not.toHaveAttribute('data-theme')
+  expect(currentTheme()).toBe('system')
   applyTheme('blue') // not a theme
   expect(document.documentElement).not.toHaveAttribute('data-theme')
 })
