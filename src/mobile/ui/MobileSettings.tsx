@@ -4,7 +4,7 @@ import QrCode from '../../ui/QrCode'
 import { SYNC_STATUS_TEXT } from '../../ui/SyncSettings'
 import { useCopyText } from '../../ui/useCopyText'
 import { applyTheme, currentTheme, type Theme } from '../theme'
-import { markTap } from './doubleTap'
+import { isSecondTap, markTap } from './doubleTap'
 import { NextIcon } from './icons'
 import { useMobile } from './mobileContext'
 import { Screen } from './Screen'
@@ -32,24 +32,40 @@ export function MobileSettings() {
   )
 }
 
-/** The code is a secret: on the page only while asked for, and never again after the screen was left. */
+/**
+ * The code is a secret: on the page only while asked for, and never again after the screen was left.
+ * Stop syncing forgets the only key to the data, so its first tap shows the code and the button that does it.
+ */
 function Sync() {
   const { status, session, host, stopSyncing, joinWithCode } = useMobile()
-  const [shown, setShown] = useState(false)
+  const [shown, setShown] = useState<'code' | 'stop' | null>(null)
   const [entering, setEntering] = useState(false)
   const denied = status === 'denied'
   if (entering && !denied) setEntering(false)
   useBack(entering, () => setEntering(false))
+  const toggle = (what: 'code' | 'stop') => setShown(shown === what ? null : what)
+  const onStop = () => {
+    if (isSecondTap(host)) return
+    markTap(host)
+    toggle('stop')
+  }
+  const onReallyStop = () => {
+    if (isSecondTap(host)) return
+    markTap(host)
+    void stopSyncing()
+  }
   return (
     <section className="m-setting">
       <h2>Sync</h2>
       <p className="m-muted">{SYNC_STATUS_TEXT[status]}</p>
       {denied && <button type="button" className="m-hit m-btn" aria-expanded={entering} onClick={() => setEntering(!entering)}>Enter code</button>}
       {entering && <CodeForm onJoin={(code) => void joinWithCode(code)} />}
-      <button type="button" className="m-hit m-btn" aria-expanded={shown} onClick={() => setShown(!shown)}>Show code</button>
-      {shown && <Code code={session.code} />}
-      <button type="button" className="m-hit m-btn" onClick={() => { markTap(host); void stopSyncing() }}>Stop syncing on this device</button>
+      <button type="button" className="m-hit m-btn" aria-expanded={shown === 'code'} onClick={() => toggle('code')}>Show code</button>
+      {shown === 'code' && <Code code={session.code} />}
+      <button type="button" className="m-hit m-btn" aria-expanded={shown === 'stop'} onClick={onStop}>Stop syncing on this device</button>
+      {shown === 'stop' && <Code code={session.code} />}
       <p className="m-muted m-hint">Your notes and tasks stay on this phone, and you need the code to see them again.</p>
+      {shown === 'stop' && <button type="button" className="m-hit m-btn" onClick={onReallyStop}>Stop syncing</button>}
     </section>
   )
 }

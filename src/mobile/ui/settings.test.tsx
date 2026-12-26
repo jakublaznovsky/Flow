@@ -12,6 +12,8 @@ const LOG = 'flow-issues.log'
 const project = (title: string, status = 'active') => `---\ntitle: ${title}\nstatus: ${status}\ncolor: "#000"\ncreated: 2026-12-01\ntasks: []\n---\n`
 const button = (name: string) => screen.getByRole('button', { name })
 const title = (name: string) => screen.findByRole('heading', { level: 1, name })
+/** Until a tap no longer counts as the second one of a double tap. */
+const afterDoubleTap = () => act(async () => { await new Promise((r) => setTimeout(r, 410)) })
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 5)) })
 
 async function show(host: Parameters<typeof MobileApp>[0]['host'], path: string[] = []) {
@@ -108,16 +110,53 @@ describe('Settings', () => {
     const kept = await phone.docs.keys()
     expect(kept.length).toBeGreaterThan(0)
     expect(screen.getByText('Your notes and tasks stay on this phone, and you need the code to see them again.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Stop syncing' })).toBeNull()
     await userEvent.click(button('Stop syncing on this device'))
+    expect(screen.getByText(CODE)).toBeInTheDocument()
+    await afterDoubleTap()
+    await userEvent.click(button('Stop syncing'))
     await title('Flow syncs with your computer.')
     await waitFor(async () => expect(await phone.settings.get(SYNC_CODE)).toBeNull())
     expect(await phone.docs.keys()).toEqual(expect.arrayContaining(kept))
   })
 
-  it('the second tap of a double tap on Stop does nothing on the welcome', async () => {
+  it('Stop syncing on this device alone stops nothing; leaving the screen starts it over', async () => {
+    const phone = await open()
+    await userEvent.click(button('Stop syncing on this device'))
+    expect(button('Stop syncing on this device')).toHaveAttribute('aria-expanded', 'true')
+    await userEvent.click(button('Show code')) // the code is on the page once
+    expect(screen.getAllByText(CODE)).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'Stop syncing' })).toBeNull()
+    await userEvent.click(button('Stop syncing on this device'))
+    await userEvent.click(button('Today'))
+    await userEvent.click(button('Settings'))
+    expect(screen.queryByRole('button', { name: 'Stop syncing' })).toBeNull()
+    expect(document.body.innerHTML).not.toContain(CODE)
+    expect(await phone.settings.get(SYNC_CODE)).toBe(CODE)
+    expect(phone.log).not.toContain('stop')
+  })
+
+  it('a double tap does one of the two steps, never both', async () => {
     const phone = await open()
     const clock = vi.spyOn(performance, 'now').mockReturnValue(10_000)
     fireEvent.click(button('Stop syncing on this device'))
+    clock.mockReturnValue(10_200)
+    fireEvent.click(button('Stop syncing on this device')) // does not close it again
+    fireEvent.click(button('Stop syncing'))
+    await settle()
+    expect(phone.log).not.toContain('stop')
+    clock.mockReturnValue(10_410)
+    fireEvent.click(button('Stop syncing'))
+    clock.mockRestore()
+    await title('Flow syncs with your computer.')
+  })
+
+  it('the second tap of a double tap on Stop does nothing on the welcome', async () => {
+    const phone = await open()
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(9000)
+    fireEvent.click(button('Stop syncing on this device'))
+    clock.mockReturnValue(10_000)
+    fireEvent.click(button('Stop syncing'))
     clock.mockReturnValue(10_390)
     fireEvent.click(button('Start a new Flow'))
     fireEvent.click(button('Enter code'))
