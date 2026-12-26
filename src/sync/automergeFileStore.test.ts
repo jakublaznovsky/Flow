@@ -323,7 +323,7 @@ describe('AutomergeFileStore', () => {
     await expect(store.append('inbox.md', 'x')).rejects.toThrow('inbox.md')
   })
 
-  it('a newer index schema: writes and removals change nothing (logged once), reads still work', async () => {
+  it('a newer index schema: saves and removals reject and change nothing, a save stays pending with one log line, reads still work', async () => {
     const docs = new MemoryDocStorage()
     const first = await phone(docs)
     await first.store.write(P, project('A'))
@@ -332,12 +332,17 @@ describe('AutomergeFileStore', () => {
     await docs.save('index', Automerge.save(Automerge.change(index, (d) => { d.schema = 2 })))
 
     const { store, space, local } = await phone(docs)
-    await store.write(P, project('B'))
-    await store.write('inbox.md', inbox('One'))
-    await store.remove(P)
+    await expect(store.write(P, project('B'))).rejects.toThrow('newer Flow')
+    await expect(store.remove(P)).rejects.toThrow('newer Flow')
     expect(space.paths()).toEqual([P])
     expect(await store.read(P)).toBe(project('A'))
+    expect(lines(local)).toEqual([])
+
+    const { data, changed } = addInboxItem(await loadFlow(store, today), 'Typed', today)
+    expect(await saveFlow(store, data, changed)).toEqual(['inbox.md'])
     expect(lines(local)).toHaveLength(1)
+    expect(lines(local)[0]).toMatch(/inbox\.md {2}not saved: the synced data was written by a newer Flow$/)
+    await store.write('deleted/x.md', 'local files still work')
   })
 
   it('a refusal by the space itself is logged and changes nothing', async () => {

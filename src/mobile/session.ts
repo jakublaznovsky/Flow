@@ -4,6 +4,7 @@ import { logIssue, reasonOf } from '../storage/flowRepo'
 import { AutomergeFileStore } from '../sync/automergeFileStore'
 import { Connection, createSpace, type SyncStatus } from '../sync/connection'
 import { decodeCode, encodeCode } from '../sync/pairing'
+import { SCHEMA } from '../sync/protocol'
 import { Space } from '../sync/space'
 import { suffixOn } from '../sync/start'
 import type { DocStorage } from '../sync/storage'
@@ -38,6 +39,11 @@ export interface MobileSession {
   status(): SyncStatus
   onStatus(cb: (s: SyncStatus) => void): () => void
   code: string
+  /**
+   * The space was written by a newer Flow: the store refuses every save, and this app must not show
+   * the data as if it could be changed. It stays so until the app is updated; `onStatus` tells when it becomes true.
+   */
+  readOnly(): boolean
   /**
    * Resolves once there is something to show: at once when this phone holds files of the space,
    * else at the first `synced`, or `READY_MS` after the first files arrived (one document that can
@@ -175,6 +181,7 @@ async function start(code: string, deps: MobileDeps, today: () => ISODate): Prom
       code,
       ready,
       status: () => conn.status(),
+      readOnly: () => space.schema() > SCHEMA,
       onStatus: (cb) => conn.onStatus(cb),
       wake: (awayMs) => { if (!stopped) conn.wake(awayMs) },
       flush: async () => {

@@ -498,6 +498,22 @@ describe('the app', () => {
     expect(phone.local.files['flow-issues.log']).toContain('no text')
   })
 
+  it('data of a newer Flow: two lines in place of the tabs, at once and when it comes while running; typed text is kept', async () => {
+    const phone = await paired()
+    await userEvent.click(button('Capture'))
+    await userEvent.type(screen.getByRole('textbox', { name: 'Capture a thought' }), 'half a tho')
+    act(() => phone.sessions[0].setStatus('outdated')) // the server is the old one: everything still works
+    expect(screen.getByRole('navigation', { name: 'Tabs' })).toBeInTheDocument()
+    act(() => phone.sessions[0].setReadOnly())
+    expect(screen.getByRole('status')).toHaveTextContent('Not syncing — update Flow')
+    expect(screen.getByText(/Update the app on this phone/)).toHaveClass('m-muted')
+    expect(screen.queryByRole('navigation')).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    act(() => phone.pause())
+    await settle()
+    expect(await phone.settings.get('drafts')).toEqual({ capture: 'half a tho' })
+  })
+
   it('a refused code later keeps the app open, with its status', async () => {
     const phone = await paired()
     act(() => phone.sessions[0].setStatus('denied'))

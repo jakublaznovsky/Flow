@@ -17,7 +17,7 @@ const PERSIST_MS = 500
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
-type Kind = 'write' | 'remote' | 'schema' | 'cache'
+type Kind = 'write' | 'remote' | 'cache'
 
 /**
  * The phone's `FileStore`: no folder, the files are the space's documents. Paths sync does not
@@ -36,11 +36,11 @@ type Kind = 'write' | 'remote' | 'schema' | 'cache'
  *   missing. Saves then only merge the app's own changes into it, and never repair or replace it.
  *   Precondition: id suffixes are on (`configureIdSuffix`) while this store is in use, so an item
  *   the app makes never gets an id the unread file already has (the diff would edit that item).
- * - Text that fails Flow's strict parser never enters the space, and nothing does while the space
- *   has a schema newer than this Flow knows. Problems go to the issue log, once per path and kind
- *   until that path succeeds again.
- * - Once closed, saves and removals of synced paths reject: another store may own the documents by
- *   then, and this space would save its older ones over them. Local paths keep working.
+ * - Text that fails Flow's strict parser never enters the space. Problems go to the issue log, once
+ *   per path and kind until that path succeeds again.
+ * - While the space has a schema newer than this Flow knows, saves and removals of synced paths
+ *   reject: there is no folder that would keep them. So they do once closed: another store may own
+ *   the documents by then, and this space would save its older ones over them. Local paths keep working.
  */
 export class AutomergeFileStore implements FileStore {
   /** The last text of each live path that parsed. */
@@ -91,8 +91,7 @@ export class AutomergeFileStore implements FileStore {
    */
   async write(path: string, text: string, base?: string): Promise<void> {
     if (!isSyncedPath(path)) return this.local.write(path, text)
-    this.assertOpen()
-    if (this.frozen()) return this.logFrozen()
+    this.assertWritable()
     try {
       parseForPath(path, text, this.today())
       const twin = this.space.text(path)
@@ -123,8 +122,7 @@ export class AutomergeFileStore implements FileStore {
 
   async remove(path: string): Promise<void> {
     if (!isSyncedPath(path)) return this.local.remove(path)
-    this.assertOpen()
-    if (this.frozen()) return this.logFrozen()
+    this.assertWritable()
     this.space.remove(path)
     this.current(path)
     this.dropIfGone(path)
@@ -235,8 +233,10 @@ export class AutomergeFileStore implements FileStore {
     if (this.space.text(path) === null) this.touch(path, null, true)
   }
 
-  private assertOpen(): void {
+  /** Throws while saves cannot be kept: the caller must know that they were not. */
+  private assertWritable(): void {
     if (this.closed) throw new Error('the sync session was closed')
+    if (this.space.schema() > SCHEMA) throw new Error('the synced data was written by a newer Flow')
   }
 
   private report(paths: string[]): void {
@@ -271,14 +271,6 @@ export class AutomergeFileStore implements FileStore {
       if (!failed) this.logged.delete('sync\0cache')
     })
     return this.persisting
-  }
-
-  private frozen(): boolean {
-    return this.space.schema() > SCHEMA
-  }
-
-  private logFrozen(): Promise<void> {
-    return this.logOnce('sync', 'schema', 'not saved: the synced data was written by a newer Flow')
   }
 
   private logCache(e: unknown): Promise<void> {

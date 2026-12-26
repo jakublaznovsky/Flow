@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { seedFiles } from '../../devSeed'
@@ -385,6 +385,24 @@ describe('note', () => {
     fireEvent.change(note(), { target: { value: 'two' } })
     await act(() => ctx.stopSyncing())
     expect(phone.sessions[0].files[DAY]).toContain('two')
+  })
+
+  it('typed while the space became read-only: kept as a draft, and added once the app is updated', async () => {
+    const { phone } = await open(withNote('Morning\nend'))
+    fireEvent.focus(note())
+    fireEvent.change(note(), { target: { value: 'Morning\nWalk\nend' } })
+    act(() => phone.sessions[0].setReadOnly())
+    expect(screen.queryByRole('textbox')).toBeNull()
+    act(() => phone.pause())
+    await settle()
+    expect(saved()).toBe('Morning\nend')
+    cleanup()
+
+    const next = fakeHost({ files: { ...phone.sessions[0].files, [DAY]: dayText('Morning\nend\nEvening') }, code: CODE, now: new Date(2026, 11, 9, 8, 0) })
+    await next.settings.set('drafts', await phone.settings.get('drafts'))
+    render(<MobileApp host={next.host} />)
+    await waitFor(() => expect(next.sessions[0].files[DAY]).toContain('Morning\nWalk\nend\nEvening'))
+    expect(await next.settings.get('drafts')).toBeNull()
   })
 
   it('belongs to the day it was typed on', async () => {

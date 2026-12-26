@@ -1,3 +1,5 @@
+import { isISODate } from '../model/dates'
+import type { ISODate } from '../model/types'
 import { logIssue, reasonOf } from '../storage/flowRepo'
 import type { MobileHost } from './host'
 
@@ -8,6 +10,8 @@ export interface Times { start: string; end: string; length: number | null }
 export interface Drafts {
   capture?: string
   item?: { title: string; times?: Times }
+  /** Today's note, only when the space became read-only while typing: `from` → `text` on that day. */
+  note?: { date: ISODate; from: string; text: string }
 }
 
 /** A local setting of this phone, so drafts never reach the synced data. */
@@ -67,11 +71,13 @@ export async function dropDrafts(host: MobileHost): Promise<void> {
 }
 
 function clean(found: unknown): Drafts {
-  const { capture, item } = found as Record<string, unknown>
+  const { capture, item, note } = found as Record<string, unknown>
   const drafts: Drafts = {}
   if (typeof capture === 'string') drafts.capture = capture
   const { title, times } = (item ?? {}) as Record<string, unknown>
   if (typeof title === 'string') drafts.item = { title, ...(isTimes(times) ? { times } : {}) }
+  const { date, from, text } = (note ?? {}) as Record<string, unknown>
+  if (isISODate(date) && typeof from === 'string' && typeof text === 'string') drafts.note = { date, from, text }
   return drafts
 }
 

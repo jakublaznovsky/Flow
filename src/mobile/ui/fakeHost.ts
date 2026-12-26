@@ -22,7 +22,7 @@ function event<T extends boolean | void>() {
   }
 }
 
-export type FakeSession = MobileSession & { files: Record<string, string>; setStatus(s: SyncStatus): void; setReady(): void; stopped: boolean; woken: number[] }
+export type FakeSession = MobileSession & { files: Record<string, string>; setStatus(s: SyncStatus): void; setReady(): void; stopped: boolean; woken: number[]; setReadOnly(): void }
 
 /**
  * A phone in memory with a fake sync session (tests only). `files`: what the space holds; with
@@ -50,6 +50,7 @@ export function fakeHost({ files = {}, code, now = new Date(2026, 11, 7, 10, 0) 
     const listeners = new Set<(s: SyncStatus) => void>()
     let status: SyncStatus = 'syncing'
     let setReady = () => {}
+    let readOnly = false
     const s: FakeSession = {
       store: store as unknown as AutomergeFileStore,
       files: store.files,
@@ -60,6 +61,8 @@ export function fakeHost({ files = {}, code, now = new Date(2026, 11, 7, 10, 0) 
       ready: ready ? Promise.resolve() : new Promise((resolve) => { setReady = resolve }),
       setReady: () => setReady(),
       status: () => status,
+      readOnly: () => readOnly,
+      setReadOnly: () => { readOnly = true; s.setStatus('outdated') },
       setStatus: (next) => { status = next; for (const cb of listeners) cb(next) },
       onStatus: (cb) => { listeners.add(cb); return () => { listeners.delete(cb) } },
       flush: async () => { log.push('flush') },

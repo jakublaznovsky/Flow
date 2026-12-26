@@ -2,17 +2,19 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { MobileHost } from '../host'
 import { SessionControl } from '../sessionControl'
 import './mobile.css'
+import { NewerData } from './NewerData'
 import { OpenFailed } from './OpenFailed'
 import { Shell } from './Shell'
 import { BackContext, useBackStack } from './useBackStack'
-import { useSyncStatus } from './useSyncStatus'
+import { useReadOnly, useSyncStatus } from './useSyncStatus'
 import { Joining, Welcome, WelcomeActions } from './Welcome'
 
-/** The phone app: the welcome while it is not paired, else the tabs. */
+/** The phone app: the welcome while it is not paired, else the tabs (or, on data of a newer Flow, a line about it). */
 export function MobileApp({ host }: { host: MobileHost }) {
   const [control] = useState(() => new SessionControl(host))
   const phase = useSyncExternalStore(control.subscribe, () => control.phase)
   const joining = useSyncStatus(phase.at === 'joining' ? phase.session : null)
+  const readOnly = useReadOnly(phase.at === 'open' ? phase.session : null)
   const back = useBackStack(host.onBack)
   const [reloads, setReloads] = useState(0)
 
@@ -37,7 +39,7 @@ export function MobileApp({ host }: { host: MobileHost }) {
         </Welcome>
       )
       case 'joining': return <Welcome host={host}><Joining status={joining} onCancel={() => void control.leave()} /></Welcome>
-      case 'open': return <Shell key={reloads} host={host} control={control} session={phase.session} opening={<Opening />} onReload={() => setReloads((n) => n + 1)} />
+      case 'open': return readOnly ? <NewerData /> : <Shell key={reloads} host={host} control={control} session={phase.session} opening={<Opening />} onReload={() => setReloads((n) => n + 1)} />
     }
   }
   return <BackContext value={back}>{screen()}</BackContext>

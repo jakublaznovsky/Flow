@@ -1,7 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
+import { mergeNote, setDayNote } from '../../model/notes-day'
+import { dayPath } from '../../model/types'
 import { logIssue, reasonOf } from '../../storage/flowRepo'
 import { useFlow } from '../../ui/useFlow'
+import { draftOf, keepDraft } from '../drafts'
 import type { MobileHost } from '../host'
 import type { MobileSession } from '../session'
 import type { SessionControl } from '../sessionControl'
@@ -30,7 +33,7 @@ export function Shell({ host, control, session, opening, onReload }: { host: Mob
   const [screen, setScreen] = useState<SettingsScreen | null>(null)
   const [sheet, setSheet] = useState<Sheet>(null)
   const [failed, setFailed] = useState(false)
-  const { loaded, saved, refreshToday, data } = flow
+  const { loaded, saved, refreshToday, data, apply } = flow
 
   // Kept after the unmount: the last edits are written before the session stops.
   useEffect(() => { control.saved = saved }, [control, saved])
@@ -44,6 +47,14 @@ export function Shell({ host, control, session, opening, onReload }: { host: Mob
     return () => { gone = true }
   }, [host, loaded])
   useEffect(() => host.onResume(refreshToday), [host, refreshToday])
+
+  // A note typed when an update of the app was needed (see DayNote): the space takes it again now.
+  useEffect(() => {
+    const note = draftOf(host, 'note')
+    if (!note || !data || data.skipped.includes(dayPath(note.date))) return
+    keepDraft(host, 'note', undefined)
+    apply((d) => setDayNote(d, note.date, mergeNote(note.from, note.text, d.days[note.date]?.body ?? '')))
+  }, [host, data, apply])
 
   const closeScreen = () => setScreen((s) => (s === 'settings' ? null : s && 'settings'))
   useBack(screen !== null, closeScreen)
