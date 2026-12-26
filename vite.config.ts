@@ -26,7 +26,8 @@ export default defineConfig({
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   server: { port: 1420, strictPort: true },
   // Automerge ships WASM; pre-bundling would break its loading (sync only, loaded lazily).
-  optimizeDeps: { exclude: ['@automerge/automerge'] },
+  // Only the desktop page is scanned, not mobile.html or the pages built from it.
+  optimizeDeps: { entries: ['index.html'], exclude: ['@automerge/automerge'] },
   test: {
     environment: 'jsdom',
     setupFiles: './src/test-setup.ts',

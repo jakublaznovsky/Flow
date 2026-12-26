@@ -8,6 +8,11 @@ import wasmUrl from '@automerge/automerge/automerge.wasm?url'
  * and both stay out of the main chunk.
  */
 export async function loadSync(): Promise<typeof import('./start')> {
-  if (!isWasmInitialized()) await initializeWasm(wasmUrl)
+  await initAutomerge()
   return import('./start')
+}
+
+/** Automerge's WASM, once (also for the phone's door, src/mobile/load.ts). */
+export async function initAutomerge(): Promise<void> {
+  if (!isWasmInitialized()) await initializeWasm(wasmUrl)
 }

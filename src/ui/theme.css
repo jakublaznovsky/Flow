@@ -1,4 +1,4 @@
-/* Design tokens. Light by default; dark follows the OS. */
+/* Design tokens. Light by default; dark follows the OS, unless <html data-theme> says light or dark. */
 :root {
   color-scheme: light dark;
 
@@ -51,7 +51,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme]) {
     /* Slightly warm neutrals; the same amber and sage, lifted for dark backgrounds. */
     --bg: #12110f;
     --surface: #1c1a17;
@@ -80,6 +80,40 @@
     --shadow-md: 0 4px 14px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.3);
     --shadow-lg: 0 14px 36px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.35);
   }
+}
+
+:root[data-theme="light"] { color-scheme: light; }
+
+/* The same tokens as above (CSS cannot share them between a media query and a selector). */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #12110f;
+  --surface: #1c1a17;
+  --surface-2: #171512;
+  --surface-hover: #282520;
+  --text: #ebe6de;
+  --text-muted: #a69e93;
+  --text-faint: #736c62;
+  --border: #2a2722;
+  --border-strong: #3b3630;
+  --accent: #dda24c;
+  --accent-strong: #dda24c;
+  --accent-hover: #e8b465;
+  --accent-soft: rgba(221, 162, 76, 0.15);
+  --accent-text: #efc27f;
+  --on-accent: #1d160b;
+  --success: #8fb291;
+  --success-strong: #86ab89;
+  --success-soft: rgba(143, 178, 145, 0.14);
+  --success-text: #a9c9ab;
+  --danger: #ec7a72;
+  --danger-soft: rgba(236, 122, 114, 0.14);
+  --backdrop: rgba(0, 0, 0, 0.5);
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 4px 14px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 14px 36px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.35);
 }
 
 @media (prefers-reduced-motion: reduce) {
