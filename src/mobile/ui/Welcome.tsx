@@ -2,12 +2,15 @@ import { useId, useState, type ReactNode } from 'react'
 import { decodeCode } from '../../sync/pairing'
 import { SYNC_STATUS_TEXT } from '../../ui/SyncSettings'
 import type { SyncStatus } from '../../sync/connection'
+import type { MobileHost } from '../host'
+import { dropSecondTap } from './doubleTap'
 import { useBack } from './useBackStack'
 
 /** First run, or after syncing was stopped. A build without a sync server shows only the title. */
-export function Welcome({ children }: { children?: ReactNode }) {
+export function Welcome({ host, children }: { host: MobileHost; children?: ReactNode }) {
   return (
-    <div className="m-app m-welcome">
+    // Shown at once by Stop syncing, under the finger that tapped it.
+    <div className="m-app m-welcome" onClickCapture={dropSecondTap(host)}>
       <h1>Flow syncs with your computer.</h1>
       {children}
     </div>

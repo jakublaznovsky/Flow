@@ -5,6 +5,7 @@ import { MemoryDocStorage } from '../../sync/storage'
 import { MemorySettings, SYNC_CODE } from '../../ui/settings'
 import type { MobileHost } from '../host'
 import type { MobileSession } from '../session'
+import type { Theme } from '../theme'
 
 export const CODE = `flow1.${'A'.repeat(21)}a.${'s'.repeat(22)}`
 export const OTHER_CODE = `flow1.${'B'.repeat(21)}b.${'s'.repeat(22)}`
@@ -37,6 +38,7 @@ export function fakeHost({ files = {}, code, now = new Date(2026, 11, 7, 10, 0) 
   const pause = event<void>()
   const resume = event<void>()
   const log: string[] = []
+  const themes: Theme[] = []
   const sessions: FakeSession[] = []
   const fail = new Set<'open' | 'join' | 'new' | 'stop'>()
   const clock = { now }
@@ -100,10 +102,11 @@ export function fakeHost({ files = {}, code, now = new Date(2026, 11, 7, 10, 0) 
     onBack: back.on,
     onPause: pause.on,
     onResume: resume.on,
+    showTheme: (theme) => { themes.push(theme) },
     now: () => clock.now,
   }
   return {
-    host, settings, local, log, sessions, fail, clock,
+    host, settings, local, log, themes, sessions, fail, clock,
     /** The phone's back button: true when the app handled it. */
     back: () => [...back.cbs].reverse().some((cb) => cb()),
     pause: () => { for (const cb of [...pause.cbs]) cb() },

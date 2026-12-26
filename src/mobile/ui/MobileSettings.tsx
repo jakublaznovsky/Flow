@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { logIssue } from '../../storage/flowRepo'
 import QrCode from '../../ui/QrCode'
 import { SYNC_STATUS_TEXT } from '../../ui/SyncSettings'
 import { useCopyText } from '../../ui/useCopyText'
 import { applyTheme, currentTheme, type Theme } from '../theme'
+import { markTap } from './doubleTap'
 import { NextIcon } from './icons'
 import { useMobile } from './mobileContext'
 import { Screen } from './Screen'
@@ -33,7 +34,7 @@ export function MobileSettings() {
 
 /** The code is a secret: on the page only while asked for, and never again after the screen was left. */
 function Sync() {
-  const { status, session, stopSyncing, joinWithCode } = useMobile()
+  const { status, session, host, stopSyncing, joinWithCode } = useMobile()
   const [shown, setShown] = useState(false)
   const [entering, setEntering] = useState(false)
   const denied = status === 'denied'
@@ -47,7 +48,7 @@ function Sync() {
       {entering && <CodeForm onJoin={(code) => void joinWithCode(code)} />}
       <button type="button" className="m-hit m-btn" aria-expanded={shown} onClick={() => setShown(!shown)}>Show code</button>
       {shown && <Code code={session.code} />}
-      <button type="button" className="m-hit m-btn" onClick={() => void stopSyncing()}>Stop syncing on this device</button>
+      <button type="button" className="m-hit m-btn" onClick={() => { markTap(host); void stopSyncing() }}>Stop syncing on this device</button>
       <p className="m-muted m-hint">Your notes and tasks stay on this phone, and you need the code to see them again.</p>
     </section>
   )
@@ -55,13 +56,15 @@ function Sync() {
 
 function Code({ code }: { code: string }) {
   const text = useRef<HTMLElement>(null)
-  const { copied, fallback, copy } = useCopyText(() => code)
+  const { copied, copy } = useCopyText(() => code)
   // No clipboard: the code is selected, for the phone's own Copy.
-  useEffect(() => { if (fallback !== null) getSelection()?.selectAllChildren(text.current!) }, [fallback])
+  const onCopy = async () => {
+    if (!(await copy()) && text.current) getSelection()?.selectAllChildren(text.current)
+  }
   return (
     <div className="m-show-code">
       <code ref={text}>{code}</code>
-      <button type="button" className="m-hit m-btn" onClick={() => void copy()}>{copied ? 'Copied' : 'Copy'}</button>
+      <button type="button" className="m-hit m-btn" onClick={() => void onCopy()}>{copied ? 'Copied' : 'Copy'}</button>
       <QrCode text={code} />
     </div>
   )
@@ -73,6 +76,7 @@ function ThemeChoice() {
   const choose = (next: Theme) => {
     const stored = next === 'system' ? null : next
     applyTheme(stored)
+    host.showTheme(next)
     setTheme(next)
     settings.set('theme', stored).catch((e) => {
       void logIssue(host.deps.local, 'theme', `could not be saved: ${e instanceof Error ? e.message : String(e)}`)

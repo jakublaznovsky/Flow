@@ -27,6 +27,7 @@ export function browserHost(): MobileHost {
     onBack: () => () => {},
     onPause: () => () => {},
     onResume: () => () => {},
+    showTheme: () => {},
     now: () => new Date(),
   }
 }

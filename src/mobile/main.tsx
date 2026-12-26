@@ -8,7 +8,7 @@ import { CapacitorFileStore } from './capacitorFileStore'
 import { deviceHost } from './deviceHost'
 import type { MobileHost } from './host'
 import { MobileSettings } from './mobileSettings'
-import { applyTheme } from './theme'
+import { applyTheme, currentTheme } from './theme'
 import { MobileApp } from './ui/MobileApp'
 import { OpenFailed } from './ui/OpenFailed'
 
@@ -34,6 +34,7 @@ async function start() {
   try {
     const host = Capacitor.isNativePlatform() ? await openDevice() : await openBrowser()
     applyTheme(await host.settings.get('theme')) // before the first render: no flash of the other theme
+    host.showTheme(currentTheme())
     root.render(
       <StrictMode>
         <MobileApp host={host} />

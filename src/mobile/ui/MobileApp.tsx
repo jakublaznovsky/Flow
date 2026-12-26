@@ -30,13 +30,13 @@ export function MobileApp({ host }: { host: MobileHost }) {
       case 'opening': return <Opening />
       case 'failed': return <OpenFailed onRetry={() => control.retry()} />
       case 'welcome': return (
-        <Welcome>
+        <Welcome host={host}>
           {host.deps.baseUrl && (
             <WelcomeActions note={phase.note} scan={host.scan} onJoin={(code) => fromWelcome(() => control.join(code))} onStart={() => fromWelcome(() => control.startNew())} />
           )}
         </Welcome>
       )
-      case 'joining': return <Welcome><Joining status={joining} onCancel={() => void control.leave()} /></Welcome>
+      case 'joining': return <Welcome host={host}><Joining status={joining} onCancel={() => void control.leave()} /></Welcome>
       case 'open': return <Shell key={reloads} host={host} control={control} session={phase.session} opening={<Opening />} onReload={() => setReloads((n) => n + 1)} />
     }
   }

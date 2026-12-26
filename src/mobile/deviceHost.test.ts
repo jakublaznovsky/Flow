@@ -1,4 +1,4 @@
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { MemoryFileStore } from '../storage/fileStore'
 import { MemorySettings } from '../ui/settings'
 import { deviceHost, type AppApi, type ScanApi } from './deviceHost'
@@ -18,9 +18,10 @@ function setup(scan: ScanApi['scan'] = async () => ({ barcodes: [] })) {
   }
   const scanner = { scan: vi.fn(scan), installGoogleBarcodeScannerModule: vi.fn(async () => {}) }
   const local = new MemoryFileStore()
-  const host = deviceHost(new MemorySettings(), { app: app as unknown as AppApi, scanner: scanner as unknown as ScanApi, local })
+  const bars = { setStyle: vi.fn(async (_: { style: string }) => {}) }
+  const host = deviceHost(new MemorySettings(), { app: app as unknown as AppApi, scanner: scanner as unknown as ScanApi, bars, local })
   const fire = (name: string) => listeners.get(name)?.forEach((cb) => cb())
-  return { host, app, scanner, local, fire }
+  return { host, app, scanner, bars, local, fire }
 }
 
 const reject = (message: string) => async () => { throw new Error(message) }
@@ -85,4 +86,33 @@ it("asks Android for its scanner when it is not there yet, for the next try", as
   const { host, scanner } = setup(reject(NO_MODULE))
   expect(await host.scan!()).toBeNull()
   expect(scanner.installGoogleBarcodeScannerModule).toHaveBeenCalledTimes(1)
+})
+
+afterEach(() => vi.unstubAllGlobals())
+
+it('showTheme: light icons on the dark theme, dark ones on the light theme, the phone\'s own for System', () => {
+  const { host, bars } = setup()
+  for (const theme of ['dark', 'light', 'system'] as const) host.showTheme(theme)
+  // Named for the background: DARK = light icons on a dark one.
+  expect(bars.setStyle.mock.calls.map(([o]) => o.style)).toEqual(['DARK', 'LIGHT', 'DEFAULT'])
+})
+
+it('showTheme: System is set again when the phone changes its theme; a chosen theme is not', () => {
+  let changed = () => {}
+  vi.stubGlobal('matchMedia', () => ({ addEventListener: (_: string, cb: () => void) => { changed = cb } }))
+  const { host, bars } = setup()
+  host.showTheme('dark')
+  changed()
+  expect(bars.setStyle).toHaveBeenCalledTimes(1)
+  host.showTheme('system')
+  changed()
+  expect(bars.setStyle.mock.calls.map(([o]) => o.style)).toEqual(['DARK', 'DEFAULT', 'DEFAULT'])
+})
+
+it('showTheme: a failure logs one line', async () => {
+  const { host, bars, local } = setup()
+  bars.setStyle.mockRejectedValueOnce(new Error('no window'))
+  host.showTheme('dark')
+  await settle()
+  expect(local.files[LOG]).toMatch(/^\S+  theme  the status bar could not be set: no window\n$/)
 })

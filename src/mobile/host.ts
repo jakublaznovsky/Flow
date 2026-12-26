@@ -1,5 +1,6 @@
 import type { Settings } from '../ui/settings'
 import type { MobileDeps } from './session'
+import type { Theme } from './theme'
 
 /** What the phone app gets from where it runs: a device (`deviceHost`) or a browser in dev (`browserHost`). */
 export interface MobileHost {
@@ -13,5 +14,7 @@ export interface MobileHost {
   onBack(cb: () => boolean): () => void
   onPause(cb: () => void): () => void
   onResume(cb: () => void): () => void
+  /** The app's theme, for the phone's status bar: icons that can be read on it. */
+  showTheme(theme: Theme): void
   now: () => Date
 }

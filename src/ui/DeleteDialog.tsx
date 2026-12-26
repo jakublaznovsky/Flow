@@ -5,9 +5,9 @@ import type { Project } from '../model/types'
 /**
  * "Delete project?" — the one confirmation dialog in Flow (owner's exception to the no-pop-ups
  * rule, for this destructive action only). Focus starts on Cancel and stays inside; Escape and a
- * backdrop click cancel.
+ * backdrop click cancel. `after`: what happens to the project then (default: its file moves to the deleted folder).
  */
-export default function DeleteDialog({ project, onConfirm, onCancel }: { project: Project; onConfirm: () => void; onCancel: () => void }) {
+export default function DeleteDialog({ project, after = 'Its file moves to the deleted folder inside your Flow folder, so it can be restored.', onConfirm, onCancel }: { project: Project; after?: string; onConfirm: () => void; onCancel: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
   const cancelRef = useRef<HTMLButtonElement>(null)
   const cancelCb = useRef(onCancel)
@@ -51,8 +51,7 @@ export default function DeleteDialog({ project, onConfirm, onCancel }: { project
       >
         <h2 id="delete-project-title">Delete project?</h2>
         <p id="delete-project-text">
-          Delete “{project.title}” and its {n} {n === 1 ? 'task' : 'tasks'}? Its file moves to the deleted folder
-          inside your Flow folder, so it can be restored.
+          Delete “{project.title}” and its {n} {n === 1 ? 'task' : 'tasks'}? {after}
         </p>
         <div className="modal-actions">
           <button type="button" className="btn" ref={cancelRef} onClick={onCancel}>Cancel</button>

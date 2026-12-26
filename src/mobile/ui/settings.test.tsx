@@ -95,6 +95,9 @@ describe('Settings', () => {
     await userEvent.click(button('Show code'))
     await userEvent.click(button('Copy'))
     await waitFor(() => expect(getSelection()?.toString()).toBe(CODE))
+    getSelection()!.removeAllRanges()
+    await userEvent.click(button('Copy')) // again
+    await waitFor(() => expect(getSelection()?.toString()).toBe(CODE))
     expect(button('Copy')).toBeInTheDocument()
   })
 
@@ -109,6 +112,22 @@ describe('Settings', () => {
     await title('Flow syncs with your computer.')
     await waitFor(async () => expect(await phone.settings.get(SYNC_CODE)).toBeNull())
     expect(await phone.docs.keys()).toEqual(expect.arrayContaining(kept))
+  })
+
+  it('the second tap of a double tap on Stop does nothing on the welcome', async () => {
+    const phone = await open()
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(10_000)
+    fireEvent.click(button('Stop syncing on this device'))
+    clock.mockReturnValue(10_390)
+    fireEvent.click(button('Start a new Flow'))
+    fireEvent.click(button('Enter code'))
+    expect(screen.queryByRole('textbox')).toBeNull()
+    clock.mockReturnValue(10_410)
+    await settle()
+    expect(phone.log).not.toContain('new')
+    fireEvent.click(button('Start a new Flow'))
+    clock.mockRestore()
+    await waitFor(() => expect(phone.log).toContain('new'))
   })
 
   it('Enter code only while the code is refused; back closes its field first; Join uses the new code', async () => {
@@ -147,12 +166,14 @@ describe('Settings', () => {
     await userEvent.click(theme.getByRole('radio', { name: 'Dark' }))
     expect(document.documentElement.dataset.theme).toBe('dark')
     expect(await phone.settings.get('theme')).toBe('dark')
+    expect(phone.themes).toEqual(['dark'])
     await userEvent.click(button('Today'))
     await userEvent.click(button('Settings'))
     expect(screen.getByRole('radio', { name: 'Dark' })).toBeChecked()
     await userEvent.click(screen.getByRole('radio', { name: 'System' }))
     expect(document.documentElement).not.toHaveAttribute('data-theme')
     expect(await phone.settings.get('theme')).toBeNull()
+    expect(phone.themes).toEqual(['dark', 'system'])
   })
 
   it('a theme that cannot be kept is logged', async () => {
@@ -267,6 +288,16 @@ describe('Projects', () => {
       await title('Settings')
     })
 
+    it("another project's menu ends it and keeps the focus", async () => {
+      await open(['Projects'], FILES)
+      await start()
+      await menu('Pi')
+      expect(screen.queryByRole('textbox', { name: /New name/ })).toBeNull()
+      expect(screen.getByRole('dialog', { name: 'Pi' })).toContainElement(document.activeElement as HTMLElement)
+      await userEvent.click(button('Close'))
+      expect(button('Project menu for Pi')).toHaveFocus()
+    })
+
     it('typed text survives a change of the project on another device', async () => {
       const phone = await open(['Projects'], FILES)
       await userEvent.type(await start(), 'bet')
@@ -281,7 +312,9 @@ describe('Projects', () => {
   describe('delete', () => {
     const ask = async (name: string) => {
       await menu(name)
-      await userEvent.click(button('Delete'))
+      const clock = vi.spyOn(performance, 'now').mockReturnValue(performance.now() - 1000) // long enough ago to be no double tap
+      fireEvent.click(button('Delete'))
+      clock.mockRestore()
       return screen.getByRole('alertdialog', { name: 'Delete project?' })
     }
 
@@ -322,6 +355,27 @@ describe('Projects', () => {
       await userEvent.click(screen.getByText('Delete project?')) // inside
       expect(screen.getByRole('alertdialog')).toBeInTheDocument()
       await userEvent.click(screen.getByTestId('modal-backdrop'))
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+      expect(names()).toHaveLength(4)
+    })
+
+    it('says what happens to a synced project', async () => {
+      await open(['Projects'], FILES)
+      expect(await ask('Alpha')).toHaveAccessibleDescription('Delete “Alpha” and its 0 tasks? It disappears from every device that syncs. A computer that syncs keeps a copy in its deleted folder.')
+    })
+
+    it('the second tap of a double tap on Delete does nothing in the dialog', async () => {
+      await open(['Projects'], FILES)
+      await menu('Alpha')
+      const clock = vi.spyOn(performance, 'now').mockReturnValue(10_000)
+      fireEvent.click(button('Delete'))
+      clock.mockReturnValue(10_390)
+      fireEvent.click(screen.getByTestId('modal-backdrop'))
+      fireEvent.click(button('Delete'))
+      expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+      clock.mockReturnValue(10_410)
+      fireEvent.click(screen.getByTestId('modal-backdrop'))
+      clock.mockRestore()
       expect(screen.queryByRole('alertdialog')).toBeNull()
       expect(names()).toHaveLength(4)
     })

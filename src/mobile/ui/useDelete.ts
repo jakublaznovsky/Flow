@@ -1,10 +1,7 @@
 import { useCallback } from 'react'
 import type { Change, FlowData } from '../../model/types'
-import type { MobileHost } from '../host'
+import { isSecondTap, markTap } from './doubleTap'
 import { useMobile } from './mobileContext'
-
-const DOUBLE_TAP = 400
-const lastTap = new WeakMap<MobileHost, number>()
 
 /**
  * Applies a list's Delete, which has no undo. The next line moves up under the finger, so a tap
@@ -13,9 +10,8 @@ const lastTap = new WeakMap<MobileHost, number>()
 export function useDelete(): (change: (d: FlowData) => Change) => void {
   const { flow: { apply }, host } = useMobile()
   return useCallback((change) => {
-    const now = performance.now()
-    const again = now - (lastTap.get(host) ?? -Infinity) < DOUBLE_TAP
-    lastTap.set(host, now)
+    const again = isSecondTap(host)
+    markTap(host)
     if (!again) apply(change)
   }, [apply, host])
 }

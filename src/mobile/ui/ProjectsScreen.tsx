@@ -5,6 +5,7 @@ import type { Project, ProjectStatus } from '../../model/types'
 import DeleteDialog from '../../ui/DeleteDialog'
 import { useEnter } from '../../ui/useEnter'
 import { BottomSheet } from './BottomSheet'
+import { dropSecondTap, markTap } from './doubleTap'
 import { MoreIcon } from './icons'
 import { useMobile } from './mobileContext'
 import { Screen } from './Screen'
@@ -22,7 +23,7 @@ type Open = { slug: string } & ({ what: 'menu' | 'delete' } | { what: 'rename'; 
 
 /** All projects by status, a field for a new one, and each one's "⋯" menu. */
 export function ProjectsScreen() {
-  const { flow, closeScreen } = useMobile()
+  const { flow, host, closeScreen } = useMobile()
   const [open, setOpen] = useState<Open | null>(null)
   const close = () => setOpen(null)
   const projects = Object.values(flow.data.projects)
@@ -45,7 +46,7 @@ export function ProjectsScreen() {
               <ul role="list" className="m-list">
                 {group.map((p) => (
                   <ProjectRow
-                    key={p.slug} project={p} open={open?.slug === p.slug ? open : null}
+                    key={p.slug} project={p} open={open?.slug === p.slug ? open : null} idle={!open}
                     onMenu={() => setOpen({ what: 'menu', slug: p.slug })}
                     onText={(text) => setOpen((o) => (o?.what === 'rename' ? { ...o, text } : o))} onRename={rename} onCancel={close}
                   />
@@ -61,7 +62,7 @@ export function ProjectsScreen() {
           onStatus={(status) => { close(); flow.apply((d) => updateProject(d, project.slug, { status })) }}
           // flushSync: as for the capture field, so iOS shows the keyboard.
           onRename={() => flushSync(() => setOpen({ what: 'rename', slug: project.slug, from: project.title, text: project.title }))}
-          onDelete={() => setOpen({ what: 'delete', slug: project.slug })}
+          onDelete={() => { markTap(host); setOpen({ what: 'delete', slug: project.slug }) }}
         />
       )}
       {project && open.what === 'delete' && (
@@ -98,9 +99,11 @@ function NewProject() {
   )
 }
 
-function ProjectRow({ project, open, onMenu, onText, onRename, onCancel }: {
+function ProjectRow({ project, open, idle, onMenu, onText, onRename, onCancel }: {
   project: Project
   open: Open | null
+  /** Nothing is open for any project. */
+  idle: boolean
   onMenu(): void
   onText(text: string): void
   onRename(): void
@@ -111,9 +114,9 @@ function ProjectRow({ project, open, onMenu, onText, onRename, onCancel }: {
   const away = open !== null && open.what !== 'menu'
   const was = useRef(false)
   useEffect(() => {
-    if (was.current && !open) more.current?.focus({ preventScroll: true })
+    if (was.current && idle) more.current?.focus({ preventScroll: true })
     was.current = away
-  }, [away, open])
+  }, [away, idle])
   return (
     <li>
       <span className="m-dot" aria-hidden="true" style={{ background: project.color }} />
@@ -154,13 +157,20 @@ function ProjectMenu({ project, onStatus, onRename, onDelete, onClose }: {
   )
 }
 
-/** The desktop's dialog. A tap outside cancels on its click, not on the press: the click would reach what is behind. */
+/** The desktop's dialog. A tap outside cancels on its click, not on the press: the click would reach what is behind. The second tap of a double tap on the menu's Delete is dropped. */
 function ConfirmDelete({ project, onConfirm, onCancel }: { project: Project; onConfirm(): void; onCancel(): void }) {
+  const { host } = useMobile()
   useBack(true, onCancel)
   const onBackdrop = (e: MouseEvent) => (e.target as Element).classList.contains('modal-backdrop')
   return (
-    <div onMouseDownCapture={(e) => { if (onBackdrop(e)) e.stopPropagation() }} onClick={(e) => { if (onBackdrop(e)) onCancel() }}>
-      <DeleteDialog project={project} onConfirm={onConfirm} onCancel={onCancel} />
+    <div
+      onMouseDownCapture={(e) => { if (onBackdrop(e)) e.stopPropagation() }}
+      onClickCapture={dropSecondTap(host)} onClick={(e) => { if (onBackdrop(e)) onCancel() }}
+    >
+      <DeleteDialog
+        project={project} after="It disappears from every device that syncs. A computer that syncs keeps a copy in its deleted folder."
+        onConfirm={onConfirm} onCancel={onCancel}
+      />
     </div>
   )
 }
