@@ -2,7 +2,6 @@ import type { ISODate } from '../model/types'
 import type { FileStore } from '../storage/fileStore'
 import { logIssue } from '../storage/flowRepo'
 import { mergeLocal } from './mergeLocal'
-import { mergeUnread } from './mergeUnread'
 import { isSyncedPath, parseForPath } from './paths'
 import { SCHEMA } from './protocol'
 import type { Space } from './space'
@@ -35,7 +34,9 @@ type Kind = 'write' | 'remote' | 'schema' | 'cache'
  *   differs from the saved text (it holds changes the caller had not seen), the path is reported
  *   through `watch`, like a remote change.
  * - A twin that does not parse and has no known good text is unread: the app shows the file as
- *   missing. Saves then only add to it (`mergeUnread`), and never repair or replace it.
+ *   missing. Saves then only merge the app's own changes into it, and never repair or replace it.
+ *   Precondition: id suffixes are on (`configureIdSuffix`) while this store is in use, so an item
+ *   the app makes never gets an id the unread file already has (the diff would edit that item).
  * - Text that fails Flow's strict parser never enters the space, and nothing does while the space
  *   has a schema newer than this Flow knows. Problems go to the issue log, once per path and kind
  *   until that path succeeds again.
@@ -45,8 +46,6 @@ export class AutomergeFileStore implements FileStore {
   private readonly good = new Map<string, string>()
   /** Cache entries to save: a text, or null for a removed path (never for a live one). */
   private readonly unsaved = new Map<string, string | null>()
-  /** Per unread path (see `write`): ids given in the twin to items the app made. */
-  private readonly renamed = new Map<string, Map<string, string>>()
   private timer: ReturnType<typeof setTimeout> | null = null
   private persisting: Promise<void> = Promise.resolve()
   private readonly watchers = new Set<(paths: string[]) => void>()
@@ -97,9 +96,7 @@ export class AutomergeFileStore implements FileStore {
       if (twin !== null && this.current(path) === null) { // unread; `current` has logged it
         // Without a base the caller starts the file afresh because it seems missing (`ensureFolder`).
         if (base === undefined) return
-        const renamed = this.renamed.get(path) ?? new Map<string, string>()
-        this.renamed.set(path, renamed)
-        mergeUnread(this.space, path, base, text, renamed)
+        this.space.setText(path, base, text) // only the app's own changes: no §13.5 repair
       } else {
         // Not live and not removed: the document may have arrived before its index entry, so the
         // text is added to it ('') instead of replacing it (null).
@@ -184,7 +181,6 @@ export class AutomergeFileStore implements FileStore {
     if (text === null) {
       if (this.good.delete(path)) this.touch(path, null, true)
       this.logged.delete(`${path}\0remote`)
-      this.renamed.delete(path)
       return null
     }
     if (text !== last) {
@@ -201,7 +197,6 @@ export class AutomergeFileStore implements FileStore {
       this.touch(path, text, last === null)
     }
     this.logged.delete(`${path}\0remote`)
-    this.renamed.delete(path)
     return text
   }
 

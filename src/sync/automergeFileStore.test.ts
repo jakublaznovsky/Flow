@@ -1,6 +1,7 @@
 import * as Automerge from '@automerge/automerge'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { addInboxItem, editInboxItem } from '../model/inbox'
+import { configureIdSuffix, randomIdSuffix } from '../model/ids'
 import { emptyFlow } from '../model/types'
 import { MemoryFileStore } from '../storage/fileStore'
 import { runFileStoreContract } from '../storage/fileStoreContract'
@@ -52,6 +53,10 @@ const restart = async (p: Phone) => {
 runFileStoreContract('AutomergeFileStore', async () => (await phone()).store)
 
 describe('AutomergeFileStore', () => {
+  // As on the phone: suffixes are on before the store opens.
+  beforeEach(() => configureIdSuffix(randomIdSuffix))
+  afterEach(() => configureIdSuffix(null))
+
   it('refuses a text that does not parse: nothing changes, one log line', async () => {
     const { store, space, local } = await phone()
     await store.write('inbox.md', '---\nnot: [valid\n---\n')
@@ -272,7 +277,7 @@ describe('AutomergeFileStore', () => {
       let data = await loadFlow(store, today, texts)
       expect(data.inbox.items).toEqual([])
       for (const text of ['New', 'Newer']) {
-        const change = addInboxItem(data, text, today) // mints i1, then i2: ids the unread file already has
+        const change = addInboxItem(data, text, today)
         data = change.data
         expect(await saveFlow(store, data, change.changed, texts)).toEqual([])
       }
@@ -287,7 +292,7 @@ describe('AutomergeFileStore', () => {
       expect(body).toBe('Old body.\n')
       expect(lines(local)).toHaveLength(1)
 
-      // Editing an added item changes that item, never the one whose id it shared.
+      // Editing an added item changes that item, never another one.
       const edit = editInboxItem(data, data.inbox.items[0].id, 'New, edited')
       await saveFlow(store, edit.data, edit.changed, texts)
       expect(space.text('inbox.md')).toContain('text: Precious')
