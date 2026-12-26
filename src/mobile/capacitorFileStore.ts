@@ -3,6 +3,10 @@ import type { FileStore } from '../storage/fileStore'
 import { join } from '../storage/safePath'
 import { isReserved, NativeFiles, type FsApi } from './nativeFiles'
 
+/** An append rewrites the whole file, so it must not grow for ever. Only the issue log is appended to. */
+const MAX_LINES = 500
+const newest = (text: string) => (text.match(/[^\n]*\n|[^\n]+/g) ?? []).slice(-MAX_LINES).join('')
+
 /** Throws for a path that could leave the store's folder, or that `NativeFiles` uses itself. */
 function check(path: string): void {
   join('', path)
@@ -35,9 +39,10 @@ export class CapacitorFileStore implements FileStore {
     await this.files.write(path, text, Encoding.UTF8)
   }
 
+  /** Keeps the newest `MAX_LINES` lines of the file. */
   async append(path: string, text: string): Promise<void> {
     check(path)
-    await this.files.update(path, (prev) => (prev ?? '') + text, Encoding.UTF8)
+    await this.files.update(path, (prev) => newest((prev ?? '') + text), Encoding.UTF8)
   }
 
   async remove(path: string): Promise<void> {

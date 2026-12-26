@@ -35,6 +35,19 @@ describe('CapacitorFileStore', () => {
     expect(await s.read('flow-issues.log')).toBe('a\nb\nc\n')
   })
 
+  it('an appended file keeps its newest 500 lines', async () => {
+    const fs = new FakeFs()
+    const s = new CapacitorFileStore('local', fs)
+    await s.write('flow-issues.log', Array.from({ length: 499 }, (_, i) => `line ${i}\n`).join(''))
+    await s.append('flow-issues.log', 'line 499\n')
+    expect((await s.read('flow-issues.log'))!.startsWith('line 0\n')).toBe(true)
+    await s.append('flow-issues.log', 'line 500\nline 501\n')
+    const text = (await s.read('flow-issues.log'))!
+    expect(text.startsWith('line 2\nline 3\n')).toBe(true)
+    expect(text.endsWith('line 500\nline 501\n')).toBe(true)
+    expect(text.split('\n')).toHaveLength(501)
+  })
+
   it('an append that cannot read the file rejects and keeps it', async () => {
     const fs = new FakeFs()
     const s = new CapacitorFileStore('local', fs)
