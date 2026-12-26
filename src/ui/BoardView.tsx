@@ -4,14 +4,13 @@ import {
   type DragEndEvent, type DragStartEvent, type DropAnimation,
 } from '@dnd-kit/core'
 import { boardColumns, searchCards, type Card as CardData, type ColumnId } from '../model/board'
-import { addInboxItem, deleteInboxItem, editInboxItem, reopenLooseDone } from '../model/inbox'
+import { addInboxItem, deleteInboxItem, editInboxItem, looseDoneOn, reopenLooseDone } from '../model/inbox'
 import { addStep, deleteStep, editStep, toggleStep } from '../model/steps'
 import { scheduleTask } from '../model/schedule'
 import { addTask, changeTaskProject, deleteTask, editTask, moveTask } from '../model/tasks'
 import { addDays } from '../model/dates'
 import { nextTaskIdFor } from '../model/ids'
-import { isLooseDone, type Change, type ISODate } from '../model/types'
-import { doneOn } from '../model/stats'
+import type { Change, ISODate } from '../model/types'
 import AddCard from './AddCard'
 import Card, { CardPreview } from './Card'
 import Column from './Column'
@@ -69,15 +68,9 @@ export default function BoardView({ flow, query, picker, pickerLabel = 'Move to 
   const shown = COLUMNS.filter(({ id }) => !hidden.includes(id))
   // Today's project-less done entries: no project, so hidden under a project filter; searchable by title.
   const q = query.trim().toLowerCase()
-  const seen = new Map<string, number>()
-  const loose: LooseDone[] = []
-  for (const e of doneOn(data, today)) {
-    if (!isLooseDone(e)) continue
-    const nth = seen.get(e.ref) ?? 0
-    seen.set(e.ref, nth + 1)
-    if (filter !== null || (q && !e.title.toLowerCase().includes(q))) continue
-    loose.push({ ref: e.ref, nth, title: e.title, onReopen: () => apply((d) => reopenLooseDone(d, e.ref, today, nth)) })
-  }
+  const loose: LooseDone[] = filter !== null ? [] : looseDoneOn(data, today)
+    .filter((e) => e.title.toLowerCase().includes(q))
+    .map((e) => ({ ...e, onReopen: () => apply((d) => reopenLooseDone(d, e.ref, today, e.nth)) }))
   const columnOf = (key: string): ColumnId | undefined =>
     shown.find(({ id }) => cols[id].some((c) => c.key === key))?.id
 

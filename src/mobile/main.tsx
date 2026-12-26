@@ -22,11 +22,17 @@ async function openDevice(): Promise<MobileHost> {
   }
 }
 
+/** Dev only: `?seed=1` opens the app on example data, without a server. */
+async function openBrowser(): Promise<MobileHost> {
+  if (import.meta.env.DEV && new URLSearchParams(location.search).get('seed') === '1') return (await import('./seedHost')).seedHost()
+  return browserHost()
+}
+
 const root = createRoot(document.getElementById('root')!)
 
 async function start() {
   try {
-    const host = Capacitor.isNativePlatform() ? await openDevice() : browserHost()
+    const host = Capacitor.isNativePlatform() ? await openDevice() : await openBrowser()
     applyTheme(await host.settings.get('theme')) // before the first render: no flash of the other theme
     root.render(
       <StrictMode>

@@ -30,6 +30,7 @@ export class SessionControl {
   saved: () => Promise<void> = async () => {}
 
   private readonly host: MobileHost
+  private readonly unapplied = new Set<() => void>()
   private readonly listeners = new Set<() => void>()
   private started = false
   private queue: Promise<unknown> = Promise.resolve()
@@ -53,6 +54,12 @@ export class SessionControl {
   subscribe = (cb: () => void): (() => void) => {
     this.listeners.add(cb)
     return () => { this.listeners.delete(cb) }
+  }
+
+  /** `cb` applies what a screen holds back (text still being typed); called when the app goes to the background. Returns the way to take it off again. */
+  beforePause = (cb: () => void): (() => void) => {
+    this.unapplied.add(cb)
+    return () => { this.unapplied.delete(cb) }
   }
 
   /** Open the stored code's space, once however often it is called (StrictMode runs effects twice). */
@@ -111,8 +118,9 @@ export class SessionControl {
     })
   }
 
-  /** The app goes to the background: everything applied so far reaches the disk. */
+  /** The app goes to the background: everything typed (`beforePause`) or applied so far reaches the disk. */
   async pause(): Promise<void> {
+    for (const cb of this.unapplied) cb()
     const session = this.current
     await this.saved()
     await session?.flush().catch(() => {}) // logged by the session

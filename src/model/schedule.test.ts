@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { periodPlan, promoteScheduled, scheduleTask, weekPlan } from './schedule'
+import { moveToColumn, periodPlan, planTask, promoteScheduled, scheduleTask, weekPlan } from './schedule'
 import { addDays } from './dates'
-import { moveTask } from './tasks'
+import { findTask, moveTask } from './tasks'
 import { emptyFlow, type FlowData, type Task } from './types'
 
 function deepFreeze<T>(o: T): T {
@@ -203,5 +203,46 @@ describe('periodPlan', () => {
     const d = sample()
     const dates = Array.from({ length: 7 }, (_, i) => addDays('2026-11-02', i))
     expect(weekPlan(d, '2026-11-02', null, T)).toEqual(periodPlan(d, dates, null, T))
+  })
+})
+
+describe('planTask', () => {
+  it('reopens a done task for the day; today puts it in Today, no date leaves it done', () => {
+    const d = deepFreeze(sample())
+    const later = planTask(d, 'a/t4', '2026-11-07', T)
+    expect(findTask(later.data, 'a/t4')!.task).toMatchObject({ status: 'todo', scheduled: '2026-11-07' })
+    expect(later.data.days['2026-11-03'].done.some((e) => e.ref === 'a/t4')).toBe(false)
+    expect(later.changed).toEqual(['projects/a.md', 'days/2026-11-03.md'])
+    const now = findTask(planTask(d, 'a/t4', T, T).data, 'a/t4')!.task
+    expect(now.status).toBe('today')
+    expect(now.scheduled).toBeUndefined()
+    expect(planTask(d, 'a/t4', null, T).changed).toEqual([])
+  })
+})
+
+describe('moveToColumn', () => {
+  const timed = (extra: Partial<Task>) => {
+    const d = structuredClone(sample())
+    d.projects.a.tasks = [task('t1', 'One', { time: '09:00-10:00', ...extra })]
+    return deepFreeze(d)
+  }
+  const after = (d: FlowData, to: Parameters<typeof moveToColumn>[2]) => findTask(moveToColumn(d, 'a/t1', to, T).data, 'a/t1')!.task
+
+  it('Tomorrow keeps the time; back to To do clears the day and keeps the time', () => {
+    const planned = after(timed({ status: 'today' }), 'tomorrow')
+    expect(planned).toMatchObject({ status: 'todo', scheduled: '2026-11-05', time: '09:00-10:00' })
+    const back = after(timed({ scheduled: '2026-11-05' }), 'todo')
+    expect(back).toMatchObject({ status: 'todo', time: '09:00-10:00' })
+    expect(back.scheduled).toBeUndefined()
+  })
+  it('the column it is in already: no change, a later day stays', () => {
+    expect(moveToColumn(timed({ scheduled: '2026-11-07' }), 'a/t1', 'todo', T).changed).toEqual([])
+    expect(moveToColumn(timed({ scheduled: '2026-11-05' }), 'a/t1', 'tomorrow', T).changed).toEqual([])
+    expect(moveToColumn(timed({}), 'a/none', 'todo', T).changed).toEqual([])
+  })
+  it('Done drops the time; Today and Done follow moveTask', () => {
+    expect(after(timed({}), 'done')).toMatchObject({ status: 'done', done: T })
+    expect(after(timed({}), 'done').time).toBeUndefined()
+    expect(after(timed({}), 'today')).toMatchObject({ status: 'today', time: '09:00-10:00' })
   })
 })

@@ -1,4 +1,4 @@
-import { taskCard, sortCards, type Card } from './board'
+import { taskCard, taskColumn, sortCards, type Card, type ColumnId } from './board'
 import { addDays } from './dates'
 import { doneOn } from './stats'
 import { findTask, moveTask } from './tasks'
@@ -52,6 +52,29 @@ export function scheduleTask(
   const moved = moveTask(cleared.data, ref, date <= today ? 'today' : 'todo', today)
   const set = setScheduled(moved.data, ref, date <= today ? undefined : date)
   return { data: set.data, changed: merge(merge(cleared.changed, moved.changed), set.changed) }
+}
+
+/** `scheduleTask`, also for a done task: that one is first reopened (a date of null leaves it alone). */
+export function planTask(
+  d: FlowData, ref: string, date: ISODate | null, today: ISODate, opts: { keepTime?: boolean } = {},
+): Change {
+  const reopen = date !== null && findTask(d, ref)?.task.status === 'done'
+  const reopened = reopen ? moveTask(d, ref, date <= today ? 'today' : 'todo', today) : { data: d, changed: [] }
+  const planned = scheduleTask(reopened.data, ref, date, today, opts)
+  return { data: planned.data, changed: merge(reopened.changed, planned.changed) }
+}
+
+/**
+ * Move a task to a board column, as one Change; nothing changes when it is there already. Tomorrow
+ * plans it for the next day, Tomorrow → To do clears that day; both keep a Week time.
+ */
+export function moveToColumn(d: FlowData, ref: string, to: Exclude<ColumnId, 'inbox'>, today: ISODate): Change {
+  const found = findTask(d, ref)
+  const from = found && taskColumn(found.task, today)
+  if (from === undefined || from === to) return { data: d, changed: [] }
+  if (to === 'tomorrow') return planTask(d, ref, addDays(today, 1), today, { keepTime: true })
+  if (from === 'tomorrow' && to === 'todo') return scheduleTask(d, ref, null, today, { keepTime: true })
+  return moveTask(d, ref, to, today)
 }
 
 /**

@@ -25,6 +25,11 @@ export function taskCard(project: Project, t: Task): Card {
   return card
 }
 
+/** The board column of a task; Tomorrow is a To do task planned for the next day (it is not listed in To do). */
+export function taskColumn(t: Task, today: ISODate): Exclude<ColumnId, 'inbox'> {
+  return t.status === 'todo' && t.scheduled === addDays(today, 1) ? 'tomorrow' : t.status
+}
+
 export function sortCards(cards: Card[], order: string[] | undefined): Card[] {
   const byKey = new Map(cards.map((c) => [c.key, c]))
   const first: Card[] = []
@@ -41,7 +46,6 @@ export function boardColumns(
   d: FlowData, today: ISODate, filter: string | null, order: ColumnOrder,
 ): Record<ColumnId, Card[]> {
   const cols: Record<ColumnId, Card[]> = { inbox: [], todo: [], tomorrow: [], today: [], done: [] }
-  const tomorrow = addDays(today, 1)
   for (const item of d.inbox.items) {
     cols.inbox.push({ key: `inbox/${item.id}`, kind: 'inbox', title: item.text, created: item.created })
   }
@@ -50,9 +54,7 @@ export function boardColumns(
     if (filter !== null && project.slug !== filter) continue
     for (const t of project.tasks) {
       if (t.status === 'done' && t.done !== today) continue
-      // Tomorrow: To do tasks planned for the next day (they are not listed in To do).
-      const id: ColumnId = t.status === 'todo' && t.scheduled === tomorrow ? 'tomorrow' : t.status
-      cols[id].push(taskCard(project, t))
+      cols[taskColumn(t, today)].push(taskCard(project, t))
     }
   }
   for (const id of Object.keys(cols) as ColumnId[]) cols[id] = sortCards(cols[id], order[id])

@@ -3,8 +3,8 @@ import { boardColumns, searchCards, type Card as CardData, type ColumnId } from 
 import { addInboxItem, completeInboxItem, parkTask, promoteInboxItem } from '../model/inbox'
 import { addDays } from '../model/dates'
 import type { CalendarView } from '../model/period'
-import { scheduleTask } from '../model/schedule'
-import { isLooseDone, type Change, type FlowData } from '../model/types'
+import { moveToColumn, scheduleTask } from '../model/schedule'
+import { isLooseDone, type Change } from '../model/types'
 import { addDecision, createProject, updateProject } from '../model/projects'
 import { doneOn, projectProgress, weekDates } from '../model/stats'
 import { logFocus } from '../model/focus'
@@ -68,13 +68,6 @@ export type PromoteTo = 'todo' | 'today' | 'tomorrow' | 'done'
 
 const mergeChanges = (a: Change, b: Change): Change => ({ data: b.data, changed: [...new Set([...a.changed, ...b.changed])] })
 
-/** Plan a task for tomorrow (a Done task is first reopened in To do); one Change. Board moves keep a Week time. */
-function planTomorrow(d: FlowData, ref: string, today: string): Change {
-  const found = findTask(d, ref)
-  const reopened = found?.task.status === 'done' ? moveTask(d, ref, 'todo', today) : { data: d, changed: [] }
-  return mergeChanges(reopened, scheduleTask(reopened.data, ref, addDays(today, 1), today, { keepTime: true }))
-}
-
 export interface DropContext {
   flow: ReturnType<typeof useFlow>
   openPicker(itemId: string, to: PromoteTo, index?: number): void
@@ -121,9 +114,7 @@ export function handleDrop(
     if (itemId) reorder(flow, cardKey, from, to, index, `inbox/${itemId}`, query)
     return
   }
-  if (to === 'tomorrow' && from !== 'tomorrow') flow.apply((d) => planTomorrow(d, cardKey, flow.today))
-  else if (from === 'tomorrow' && to === 'todo') flow.apply((d) => scheduleTask(d, cardKey, null, flow.today, { keepTime: true }))
-  else if (to !== from) flow.apply((d) => moveTask(d, cardKey, to === 'tomorrow' ? 'todo' : to, flow.today))
+  if (to !== from) flow.apply((d) => moveToColumn(d, cardKey, to, flow.today))
   reorder(flow, cardKey, from, to, index, cardKey, query)
 }
 

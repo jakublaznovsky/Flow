@@ -33,6 +33,8 @@ export interface MobileCtx {
   openScreen(s: SettingsScreen): void
   /** One step back: sub-screen → Settings → the tab. */
   closeScreen(): void
+  /** `cb` applies text not applied yet; it runs when the app goes to the background, before that is written. Keep `cb` stable; also apply on unmount. Returns the way to take it off again. */
+  beforePause(cb: () => void): () => void
   /** Write the last edits, stop and forget the code (the documents stay); the welcome shows at once. */
   stopSyncing(): Promise<void>
   /** Write the last edits, then sync with `code` instead (offered only while the status is `denied`). True: accepted for joining; when the server then refuses it, that ends on the welcome. False: not a code (nothing changes), or it failed (the stored code is opened again). */

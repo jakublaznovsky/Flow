@@ -71,6 +71,12 @@ export function completeInboxItem(d: FlowData, id: string, today: ISODate): Chan
   return { data: { ...d, inbox, days: { ...d.days, [today]: day } }, changed: writes }
 }
 
+/** A day's project-less done entries; `nth` tells apart entries that share a ref (see `reopenLooseDone`). */
+export function looseDoneOn(d: FlowData, date: ISODate): { ref: string; nth: number; title: string }[] {
+  const loose = (d.days[date]?.done ?? []).filter(isLooseDone)
+  return loose.map(({ ref, title }, i) => ({ ref, nth: loose.slice(0, i).filter((e) => e.ref === ref).length, title }))
+}
+
 /**
  * Untick a project-less done entry of today (`nth` = which of several entries with this ref, a
  * guard for hand-edited files): its text goes back to the Parking lot as a new item (extra kept,

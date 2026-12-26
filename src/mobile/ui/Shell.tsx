@@ -6,7 +6,8 @@ import type { MobileSession } from '../session'
 import type { SessionControl } from '../sessionControl'
 import { MobileContext, type MobileCtx, type SettingsScreen, type Sheet, type Tab } from './mobileContext'
 import { OpenFailed } from './OpenFailed'
-import { BoardTab, CalendarTab, ParkingTab, SettingsScreens, Sheets } from './placeholders'
+import { BoardTab, CalendarTab, ParkingTab, SettingsScreens } from './placeholders'
+import { Sheets } from './Sheets'
 import { TabBar } from './TabBar'
 import { TodayTab } from './TodayTab'
 import { useBack } from './useBackStack'
@@ -52,6 +53,7 @@ export function Shell({ host, control, session, opening, onReload }: { host: Mob
     closeSheet: () => setSheet(null),
     openScreen: setScreen,
     closeScreen,
+    beforePause: control.beforePause,
     stopSyncing: () => control.leave(),
     joinWithCode: (code) => control.join(code),
   }

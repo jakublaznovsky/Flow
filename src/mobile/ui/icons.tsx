@@ -12,3 +12,5 @@ export const ParkingIcon = () => icon(<><path d="M2 9.25l2-6h8l2 6v3.5a1 1 0 0 1
 export const GearIcon = () => icon(<><circle cx="8" cy="8" r="2.25" /><path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.06 1.06M11.34 11.34l1.06 1.06M3.6 12.4l1.06-1.06M11.34 4.66l1.06-1.06" /></>)
 export const BackIcon = () => icon(<path d="M10 3L5 8l5 5" />)
 export const CloseIcon = () => icon(<path d="M4 4l8 8M12 4l-8 8" />, 18)
+export const MoreIcon = () => icon(<path d="M3.5 8h.01M8 8h.01M12.5 8h.01" strokeWidth="2.2" />)
+export const ChevronIcon = () => icon(<path d="M6 3.5L10.5 8 6 12.5" />, 16)
