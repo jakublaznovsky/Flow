@@ -29,3 +29,10 @@ dist-mobile
 mobile/node_modules
 mobile/android/app/build
 mobile/ios/App/Pods
+
+# Signing files (docs/mobile-release.md): never in git
+*.jks
+*.keystore
+*.p12
+*.p8
+*.mobileprovision

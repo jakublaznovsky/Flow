@@ -1,0 +1,250 @@
+# Builds the phone apps (mobile/). Owner's guide: docs/mobile-release.md.
+# Trigger: run manually from the Actions tab (Android and iOS), or push to main with changes to the
+# app (Android only: macOS minutes cost ten times as much in a private repository).
+# Without the signing secrets each job still makes its unsigned build and shows a notice.
+name: Mobile
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['src/**', 'mobile/**', 'package.json']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      # `if` cannot read secrets, so this step says whether they are all there.
+      - id: signing
+        env:
+          HAS_ALL: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' }}
+          SYNC_URL: ${{ vars.SYNC_URL }}
+        run: |
+          echo "ready=$HAS_ALL" >> "$GITHUB_OUTPUT"
+          if [ "$HAS_ALL" != "true" ]; then
+            echo "::notice title=No signed Android build::Add the repository secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD (docs/mobile-release.md)."
+          fi
+          case "$SYNC_URL" in
+            https://*) ;;
+            *) echo "::notice title=No sync server::The repository variable SYNC_URL is not set to an https address: this app shows only its title." ;;
+          esac
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: android-actions/setup-android@v4
+
+      - run: npm ci
+
+      - run: npm run mobile:sync
+        env:
+          VITE_SYNC_URL: ${{ vars.SYNC_URL }}
+
+      - name: Check that the web app is in the Android project
+        run: |
+          if [ ! -f mobile/android/app/src/main/assets/public/index.html ]; then
+            echo "::error::mobile/android/app/src/main/assets/public/index.html is missing: npm run mobile:sync copied no web app."
+            exit 1
+          fi
+
+      - run: ./gradlew assembleDebug
+        working-directory: mobile/android
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: app-debug.apk
+          path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Decode the upload key
+        if: steps.signing.outputs.ready == 'true'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/upload.keystore"
+
+      - name: Build the signed bundle for Google Play
+        if: steps.signing.outputs.ready == 'true'
+        working-directory: mobile/android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/upload.keystore
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew bundleRelease
+
+      - uses: actions/upload-artifact@v6
+        if: steps.signing.outputs.ready == 'true'
+        with:
+          name: app-release.aab
+          path: mobile/android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+
+      - name: Remove the upload key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload.keystore"
+
+  ios:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - id: signing
+        env:
+          HAS_ALL: ${{ secrets.IOS_CERT_P12_BASE64 != '' && secrets.IOS_CERT_PASSWORD != '' && secrets.IOS_PROFILE_BASE64 != '' && secrets.ASC_KEY_ID != '' && secrets.ASC_ISSUER_ID != '' && secrets.ASC_KEY_P8 != '' }}
+          SYNC_URL: ${{ vars.SYNC_URL }}
+        run: |
+          echo "ready=$HAS_ALL" >> "$GITHUB_OUTPUT"
+          if [ "$HAS_ALL" != "true" ]; then
+            echo "::notice title=No TestFlight upload::Add the repository secrets IOS_CERT_P12_BASE64, IOS_CERT_PASSWORD, IOS_PROFILE_BASE64, ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_P8 (docs/mobile-release.md)."
+          fi
+          case "$SYNC_URL" in
+            https://*) ;;
+            *) echo "::notice title=No sync server::The repository variable SYNC_URL is not set to an https address: this app shows only its title." ;;
+          esac
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - run: npm ci
+
+      # On macOS `cap sync` also runs `pod install`, which makes App.xcworkspace.
+      - run: npm run mobile:sync
+        env:
+          VITE_SYNC_URL: ${{ vars.SYNC_URL }}
+
+      - name: Check that the web app and the pods are in the iOS project
+        working-directory: mobile/ios/App
+        run: |
+          for file in App/public/index.html Pods/Manifest.lock App.xcworkspace/contents.xcworkspacedata; do
+            if [ ! -f "$file" ]; then
+              echo "::error::mobile/ios/App/$file is missing: npm run mobile:sync did not finish the iOS project."
+              exit 1
+            fi
+          done
+
+      # x86_64 only: ML Kit has no arm64 simulator slice. Its podspecs say so with
+      # EXCLUDED_ARCHS[sdk=iphonesimulator*] = arm64, e.g.
+      # https://github.com/CocoaPods/Specs/blob/master/Specs/b/e/b/GoogleMLKit/8.0.0/GoogleMLKit.podspec.json
+      # The other pods must be built for the same architecture.
+      - name: Build for the simulator
+        working-directory: mobile/ios/App
+        run: >-
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Debug
+          -sdk iphonesimulator -destination 'generic/platform=iOS Simulator'
+          ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO
+          build
+
+      - name: Install the certificate and the profile
+        id: profile
+        if: steps.signing.outputs.ready == 'true'
+        env:
+          IOS_CERT_P12_BASE64: ${{ secrets.IOS_CERT_P12_BASE64 }}
+          IOS_CERT_PASSWORD: ${{ secrets.IOS_CERT_PASSWORD }}
+          IOS_PROFILE_BASE64: ${{ secrets.IOS_PROFILE_BASE64 }}
+        run: |
+          umask 077
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password="$(openssl rand -hex 24)"
+          printf '%s' "$IOS_CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          printf '%s' "$IOS_PROFILE_BASE64" | base64 --decode > "$RUNNER_TEMP/app.mobileprovision"
+
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -P "$IOS_CERT_PASSWORD" -f pkcs12 -k "$keychain" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+
+          security cms -D -i "$RUNNER_TEMP/app.mobileprovision" > "$RUNNER_TEMP/profile.plist"
+          uuid="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$RUNNER_TEMP/profile.plist")"
+          team="$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$RUNNER_TEMP/profile.plist")"
+          # Xcode 16 moved the folder; older tools read the first one.
+          for dir in "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+            mkdir -p "$dir"
+            cp "$RUNNER_TEMP/app.mobileprovision" "$dir/$uuid.mobileprovision"
+          done
+          echo "uuid=$uuid" >> "$GITHUB_OUTPUT"
+          echo "team=$team" >> "$GITHUB_OUTPUT"
+
+      # Manual signing goes into the App target only, in this checkout: given to xcodebuild as
+      # arguments it would also reach the pods, which do not support provisioning profiles.
+      - name: Archive
+        if: steps.signing.outputs.ready == 'true'
+        working-directory: mobile/ios/App
+        env:
+          PROFILE_UUID: ${{ steps.profile.outputs.uuid }}
+          TEAM_ID: ${{ steps.profile.outputs.team }}
+          # TestFlight takes each build number of a version once.
+          BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
+        run: |
+          signing="CODE_SIGN_STYLE = Manual; CODE_SIGN_IDENTITY = \"Apple Distribution\"; DEVELOPMENT_TEAM = $TEAM_ID; PROVISIONING_PROFILE_SPECIFIER = \"$PROFILE_UUID\";"
+          sed -i.bak -e "s/CODE_SIGN_STYLE = Automatic;/$signing/" -e "s/ProvisioningStyle = Automatic;/ProvisioningStyle = Manual;/" App.xcodeproj/project.pbxproj
+          grep -q "PROVISIONING_PROFILE_SPECIFIER = \"$PROFILE_UUID\"" App.xcodeproj/project.pbxproj
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" archive
+
+      - name: Upload to TestFlight
+        if: steps.signing.outputs.ready == 'true'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          PROFILE_UUID: ${{ steps.profile.outputs.uuid }}
+          TEAM_ID: ${{ steps.profile.outputs.team }}
+        run: |
+          umask 077
+          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc-key.p8"
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Apple Distribution</string>
+            <key>teamID</key><string>$TEAM_ID</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+            <key>provisioningProfiles</key>
+            <dict><key>com.flowplanner.app</key><string>$PROFILE_UUID</string></dict>
+          </dict>
+          </plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/App.xcarchive" -exportPath "$RUNNER_TEMP/export" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -authenticationKeyPath "$RUNNER_TEMP/asc-key.p8" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      - name: Remove the signing files
+        if: always()
+        env:
+          PROFILE_UUID: ${{ steps.profile.outputs.uuid }}
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2> /dev/null || true
+          rm -f "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/app.mobileprovision" "$RUNNER_TEMP/profile.plist" "$RUNNER_TEMP/asc-key.p8"
+          if [ -n "$PROFILE_UUID" ]; then
+            rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
+          fi

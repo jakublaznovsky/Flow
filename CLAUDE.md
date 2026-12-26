@@ -32,6 +32,8 @@ Data is Markdown files with YAML frontmatter in a user-chosen folder. See
   `/mobile.html?seed=1`, dev only: paired with a server that never answers, example data).
   `npm run mobile:build` → `dist-mobile/`; `npm run mobile:sync` = build, `scripts/mobile-version.mjs`
   (native versions from `package.json`), `cap sync` in `mobile/`.
+- `mobile.yml` (dispatch; Android also on main pushes touching `src/**`, `mobile/**`, `package.json`): debug APK +
+  iOS simulator build (CocoaPods, x86_64), signed `.aab` / TestFlight only with the secrets of `docs/mobile-release.md`.
 - `node scripts/smoke-mobile.mjs` (needs `mobile:dev`): iPhone 13, Pixel 7 and 320×640, all Chromium
   emulation (no WebKit), swipes as real touches through CDP (after one, Chromium makes no click of a tap
   for ~0.2 s). With 120-character names where names show, checks for sideways scroll and controls under

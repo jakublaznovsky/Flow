@@ -26,4 +26,9 @@ end
 
 post_install do |installer|
   assertDeploymentTarget(installer)
+  # The pods' resource bundles (privacy manifests) hold no code: a signed build must not ask for a team for them.
+  installer.pods_project.targets.each do |target|
+    next unless target.respond_to?(:product_type) && target.product_type == 'com.apple.product-type.bundle'
+    target.build_configurations.each { |config| config.build_settings['CODE_SIGNING_ALLOWED'] = 'NO' }
+  end
 end

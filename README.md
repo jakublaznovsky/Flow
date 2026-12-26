@@ -169,6 +169,19 @@ The released app shows the Sync section only when it was built with a sync serve
 To run the server on your own computer: `cd server && npm install && npx wrangler dev --local`
 (http://localhost:8787, which `npm run dev` uses).
 
+## Phone
+
+Flow for iPhone and Android shows the same plans as your computer: Today, the Board, the Calendar
+(day and week) and the Parking lot. It works offline and gets its data only through
+[sync](#sync-between-devices): open **Settings → Sync → Show code** on the computer and scan the
+code with the phone, or start a new Flow on the phone and join from the computer. Instead of
+dragging, every card has a "⋯" menu.
+
+The phone apps are not in the stores yet and have not been tested on real phones. For the
+maintainer: [docs/mobile-release.md](docs/mobile-release.md) has all steps from accounts to
+release. `npm run mobile:dev` opens the phone app in a browser (http://localhost:1421/?seed=1 with
+example data), and `node scripts/smoke-mobile.mjs` tests it there.
+
 ## Settings
 
 - **Board columns:** tick the columns you want on the board (Parking lot, To do, Today, Tomorrow,
@@ -178,7 +191,7 @@ To run the server on your own computer: `cd server && npm install && npx wrangle
   your Flow folder.
 - **Calendar:** tick **Show week number** to see "Week 50" after the title in Day and Week, and a
   narrow column of week numbers (ISO 8601) in Month. Kept on this computer only.
-- At the bottom, a quiet line shows which version of Flow you have (for example "Flow 0.5.0").
+- At the bottom, a quiet line shows which version of Flow you have (for example "Flow 0.6.0").
 - **Sync:** start, join or stop syncing with your other devices (see above).
 - **Quick capture:** in the desktop app, Settings shows whether Ctrl+Shift+Space is working. If
   another app already uses that shortcut, it says so there (details in `flow-issues.log`).
@@ -194,7 +207,7 @@ To update, install the newer `.exe` over the old one. Your tasks stay in your Fl
 
 **Making a new release (for the maintainer):** bump `version` in `package.json`,
 `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and
-`src-tauri/Cargo.lock`, commit, then push a tag such as `v0.2.0`
+`src-tauri/Cargo.lock`, run `node scripts/mobile-version.mjs` (it updates the phone projects), commit, then push a tag such as `v0.2.0`
 (`git tag v0.2.0 && git push origin v0.2.0`). The GitHub Actions workflow
 `.github/workflows/release.yml` builds the installer and attaches it to the release (with the
 sync server address from the `SYNC_URL` variable, if set).
