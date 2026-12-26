@@ -1,6 +1,44 @@
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { MobileHost } from '../host'
+import { SessionControl } from '../sessionControl'
+import './mobile.css'
+import { OpenFailed } from './OpenFailed'
+import { Shell } from './Shell'
+import { BackContext, useBackStack } from './useBackStack'
+import { useSyncStatus } from './useSyncStatus'
+import { Joining, Welcome, WelcomeActions } from './Welcome'
 
-/** Placeholder for the phone's shell. */
-export function MobileApp(_: { host: MobileHost }) {
-  return <h1>Flow</h1>
+/** The phone app: the welcome while it is not paired, else the tabs. */
+export function MobileApp({ host }: { host: MobileHost }) {
+  const [control] = useState(() => new SessionControl(host))
+  const phase = useSyncExternalStore(control.subscribe, () => control.phase)
+  const joining = useSyncStatus(phase.at === 'joining' ? phase.session : null)
+  const back = useBackStack(host.onBack)
+
+  useEffect(() => {
+    control.start()
+    const offs = [host.onPause(() => void control.pause()), host.onResume(() => control.retry())]
+    return () => { for (const off of offs) off() }
+  }, [control, host])
+
+  const screen = () => {
+    switch (phase.at) {
+      case 'opening': return <Opening />
+      case 'failed': return <OpenFailed onRetry={() => control.retry()} />
+      case 'welcome': return (
+        <Welcome>
+          {host.deps.baseUrl && (
+            <WelcomeActions note={phase.note} scan={host.scan} onJoin={(code) => void control.join(code)} onStart={() => void control.startNew()} />
+          )}
+        </Welcome>
+      )
+      case 'joining': return <Welcome><Joining status={joining} onCancel={() => void control.leave()} /></Welcome>
+      case 'open': return <Shell host={host} control={control} session={phase.session} opening={<Opening />} />
+    }
+  }
+  return <BackContext value={back}>{screen()}</BackContext>
+}
+
+function Opening() {
+  return <div className="m-app m-welcome"><h1>Flow</h1></div>
 }

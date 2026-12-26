@@ -161,3 +161,39 @@ describe('useFlow store switch', () => {
     expect(b.files['flow-issues.log']).toBeUndefined()
   })
 })
+
+describe('useFlow saved and refreshToday', () => {
+  it('saved resolves once everything applied so far is written, a change made before the load included', async () => {
+    const store = new MemoryFileStore(seed())
+    const write = store.write.bind(store)
+    store.write = async (p, t) => { await new Promise((r) => setTimeout(r, 5)); await write(p, t) }
+    const settings = new MemorySettings()
+    const hook = renderHook(() => useFlow(store, settings, () => NOW))
+    await act(async () => {
+      hook.result.current.apply((d) => addTask(d, 'a', 'Early', 'todo', T))
+      await hook.result.current.saved()
+    })
+    expect(store.files['projects/a.md']).toContain('Early')
+  })
+
+  it('saved resolves after a failed write too, also once unmounted', async () => {
+    const store = new MemoryFileStore(seed())
+    const hook = await harness(store)
+    store.write = async () => { throw new Error('locked') }
+    act(() => hook.result.current.apply((d) => addTask(d, 'a', 'First', 'todo', T)))
+    hook.unmount()
+    await hook.result.current.saved()
+    expect(store.files['flow-issues.log']).toContain('locked')
+  })
+
+  it('refreshToday reads the clock at once', async () => {
+    const store = new MemoryFileStore(seed())
+    let now = NOW
+    const settings = new MemorySettings()
+    const hook = renderHook(() => useFlow(store, settings, () => now))
+    await waitFor(() => expect(hook.result.current.data).not.toBeNull())
+    now = new Date(2026, 10, 4, 7, 0)
+    act(() => hook.result.current.refreshToday())
+    expect(hook.result.current.today).toBe('2026-11-04')
+  })
+})

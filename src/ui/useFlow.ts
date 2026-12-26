@@ -37,6 +37,8 @@ export function useFlow(store: FileStore, settings: Settings, now: () => Date = 
   const pending = useRef(new Set<string>())
   // All saves run one after another so two writes to the same file never overlap.
   const saving = useRef<Promise<void>>(Promise.resolve())
+  // The current store's first load, with the replay of the changes queued before it.
+  const loading = useRef<Promise<void>>(Promise.resolve())
   // The text each file had when its data came from the folder (or was last written): the `base` of
   // its next save, so a store that merges (sync) keeps changes the data has not seen yet.
   const texts = useRef(new Map<string, string>())
@@ -61,7 +63,7 @@ export function useFlow(store: FileStore, settings: Settings, now: () => Date = 
       void logIssue(store, 'sync', `not saved before the store switch: ${[...pending.current].sort().join(', ')}`)
       pending.current.clear()
     }
-    ;(async () => {
+    loading.current = (async () => {
       await ensureFolder(store)
       const read = new Map<string, string>()
       const loaded = await loadFlow(store, todayRef.current, read)
@@ -109,14 +111,17 @@ export function useFlow(store: FileStore, settings: Settings, now: () => Date = 
     }
   }, [store, settings])
 
-  useEffect(() => {
-    const id = setInterval(() => {
-      const t = localDate(nowRef.current())
-      todayRef.current = t
-      setToday(t)
-    }, 60_000)
-    return () => clearInterval(id)
+  /** Read the date from the clock now (it is also read every minute). */
+  const refreshToday = useCallback(() => {
+    const t = localDate(nowRef.current())
+    todayRef.current = t
+    setToday(t)
   }, [])
+
+  useEffect(() => {
+    const id = setInterval(refreshToday, 60_000)
+    return () => clearInterval(id)
+  }, [refreshToday])
 
   const setOrder = useCallback((o: ColumnOrder) => {
     setOrderState(o)
@@ -151,6 +156,12 @@ export function useFlow(store: FileStore, settings: Settings, now: () => Date = 
     })
   }, [store])
   applyRef.current = apply
+
+  /** Resolves once everything applied so far has been written or has failed to (logged). Never rejects; also works after an unmount. */
+  const saved = useCallback(async (): Promise<void> => {
+    await loading.current.catch(() => {})
+    await saving.current
+  }, [])
 
   /**
    * Delete a project: after earlier saves, its file moves to deleted/ (copy, then remove); only
@@ -191,5 +202,5 @@ export function useFlow(store: FileStore, settings: Settings, now: () => Date = 
     if (data) apply((d) => promoteScheduled(d, today))
   }, [data, today, apply])
 
-  return { data, today, filter, setFilter, order, setOrder, lastProject, remember, apply, removeProject }
+  return { data, today, filter, setFilter, order, setOrder, lastProject, remember, apply, removeProject, refreshToday, saved }
 }

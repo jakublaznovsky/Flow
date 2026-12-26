@@ -1,0 +1,405 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { StrictMode, useState } from 'react'
+import { describe, expect, it, vi } from 'vitest'
+import { addTask } from '../../model/tasks'
+import { SYNC_CODE } from '../../ui/settings'
+import { BottomSheet } from './BottomSheet'
+import { CODE, fakeHost, OTHER_CODE } from './fakeHost'
+import { MobileApp } from './MobileApp'
+import { useMobile, type MobileCtx } from './mobileContext'
+
+// The Today placeholder with a door to the context, for what later screens will do.
+let ctx: MobileCtx
+vi.mock('./TodayTab', async (original) => {
+  const { TodayTab } = await original<typeof import('./TodayTab')>()
+  return { TodayTab: () => { ctx = useMobile(); return <TodayTab /> } }
+})
+
+const PROJECT = 'projects/a.md'
+const files = () => ({
+  'inbox.md': '---\nitems: []\n---\n',
+  [PROJECT]: '---\ntitle: A\nstatus: active\ncolor: "#000"\ncreated: 2026-12-01\ntasks:\n'
+    + '  - id: t1\n    title: Now\n    status: today\n    planned: 2026-12-07\n    created: 2026-12-01\n'
+    + '  - id: t2\n    title: Next day\n    status: todo\n    created: 2026-12-01\n    scheduled: 2026-12-08\n---\n',
+})
+const button = (name: string) => screen.getByRole('button', { name })
+const welcome = () => screen.findByRole('heading', { name: 'Flow syncs with your computer.' })
+const todayTab = () => screen.findByRole('navigation', { name: 'Tabs' })
+/** Lets everything already started finish. */
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 5)) })
+
+async function paired() {
+  const phone = fakeHost({ files: files(), code: CODE })
+  render(<MobileApp host={phone.host} />)
+  await todayTab()
+  return phone
+}
+async function unpaired() {
+  const phone = fakeHost({ files: files() })
+  render(<MobileApp host={phone.host} />)
+  await screen.findByRole('button', { name: 'Enter code' })
+  return phone
+}
+async function join(code = CODE) {
+  await userEvent.click(button('Enter code'))
+  await userEvent.type(screen.getByRole('textbox', { name: 'Pairing code' }), code)
+  await userEvent.click(button('Join'))
+}
+
+describe('welcome', () => {
+  it('without a code: the title and the ways in; Scan code only with a scanner', async () => {
+    await unpaired()
+    await welcome()
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Enter code', 'Start a new Flow'])
+  })
+
+  it('without a sync URL: only the title, and nothing is opened', async () => {
+    const phone = fakeHost({ code: CODE })
+    phone.host.deps.baseUrl = ''
+    const { container } = render(<MobileApp host={phone.host} />)
+    await welcome()
+    await settle()
+    expect(container.textContent).toBe('Flow syncs with your computer.')
+    expect(phone.log).toEqual([])
+  })
+
+  it('Join waits for a valid code; Today opens once the space is ready', async () => {
+    const phone = await unpaired()
+    await userEvent.click(button('Enter code'))
+    const field = screen.getByRole('textbox', { name: 'Pairing code' })
+    expect(field).toHaveFocus()
+    await userEvent.type(field, 'abc')
+    expect(button('Join')).toBeDisabled()
+    await userEvent.clear(field)
+    await userEvent.type(field, ` ${CODE} `)
+    await userEvent.click(button('Join'))
+    expect(await screen.findByText('Syncing…')).toBeInTheDocument()
+    await waitFor(() => expect(phone.sessions).toHaveLength(1))
+    act(() => phone.sessions[0].setStatus('offline'))
+    expect(await screen.findByText('Offline — changes will sync later')).toBeInTheDocument()
+    expect(screen.queryByRole('navigation')).toBeNull()
+    phone.sessions[0].setReady()
+    await todayTab()
+    expect(button('Today')).toHaveAttribute('aria-current', 'page')
+    expect(phone.sessions[0].code).toBe(CODE)
+  })
+
+  it.each(['denied', 'outdated'] as const)('a join answered with %s: back on the buttons, code forgotten, status kept', async (status) => {
+    const phone = await unpaired()
+    await join()
+    await waitFor(() => expect(phone.sessions).toHaveLength(1))
+    act(() => phone.sessions[0].setStatus(status))
+    expect(await screen.findByText(status === 'denied' ? 'Not syncing' : 'Not syncing — update Flow')).toBeInTheDocument()
+    expect(button('Enter code')).toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    await waitFor(async () => expect(await phone.settings.get(SYNC_CODE)).toBeNull())
+    expect(phone.sessions[0].stopped).toBe(true)
+  })
+
+  it('Cancel leaves the join and forgets the code', async () => {
+    const phone = await unpaired()
+    await join()
+    await waitFor(() => expect(phone.sessions).toHaveLength(1))
+    await userEvent.click(button('Cancel'))
+    expect(button('Start a new Flow')).toBeInTheDocument()
+    expect(screen.queryByText('Syncing…')).toBeNull()
+    await waitFor(async () => expect(await phone.settings.get(SYNC_CODE)).toBeNull())
+    phone.sessions[0].setReady()
+    await settle()
+    expect(screen.queryByRole('navigation')).toBeNull()
+  })
+
+  it('a space the phone already holds opens even when the code is refused at once', async () => {
+    const phone = fakeHost({ files: files() })
+    const load = phone.host.load
+    phone.host.load = async () => {
+      const m = await load()
+      return { ...m, joinMobile: async (...args) => {
+        const s = (await m.joinMobile(...args))!
+        phone.sessions[0].setStatus('denied')
+        return { ...s, ready: Promise.resolve() }
+      } }
+    }
+    render(<MobileApp host={phone.host} />)
+    await screen.findByRole('button', { name: 'Enter code' })
+    await join()
+    await todayTab()
+    await settle()
+    expect(phone.log).not.toContain('stop')
+  })
+
+  it('Start a new Flow opens Today; when it fails, the buttons return with the offline line', async () => {
+    const phone = await unpaired()
+    phone.fail.add('new')
+    await userEvent.click(button('Start a new Flow'))
+    expect(await screen.findByText('Offline — changes will sync later')).toBeInTheDocument()
+    phone.fail.clear()
+    await userEvent.click(button('Start a new Flow'))
+    await waitFor(() => expect(phone.sessions).toHaveLength(1))
+    phone.sessions[0].setReady()
+    await todayTab()
+  })
+
+  it('Cancel while the server does not answer: joining works at once, and a late answer is closed', async () => {
+    const phone = fakeHost({ files: files() })
+    const load = phone.host.load
+    let answer = () => {}
+    phone.host.load = async () => {
+      const m = await load()
+      return { ...m, startNewMobile: async (...args) => {
+        await new Promise<void>((resolve) => { answer = resolve })
+        return m.startNewMobile(...args)
+      } }
+    }
+    render(<MobileApp host={phone.host} />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Start a new Flow' }))
+    await settle()
+    await userEvent.click(button('Cancel'))
+    answer()
+    await waitFor(() => expect(phone.sessions[0]?.stopped).toBe(true))
+    await join(OTHER_CODE)
+    await waitFor(() => expect(phone.sessions).toHaveLength(2))
+    phone.sessions[1].setReady()
+    await todayTab()
+  })
+
+  it('Scan code joins with a scanned code; a cancelled scan changes nothing, another QR code is not synced', async () => {
+    const phone = fakeHost({ files: files() })
+    const scan = vi.fn<() => Promise<string | null>>().mockResolvedValueOnce(null).mockResolvedValueOnce('https://example.com').mockResolvedValue(CODE)
+    phone.host.scan = scan
+    render(<MobileApp host={phone.host} />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Scan code' }))
+    expect(screen.queryByText('Not syncing')).toBeNull()
+    await userEvent.click(button('Scan code'))
+    expect(await screen.findByText('Not syncing')).toBeInTheDocument()
+    expect(phone.log).toEqual(['open'])
+    await userEvent.click(button('Scan code'))
+    await waitFor(() => expect(phone.sessions).toHaveLength(1))
+  })
+
+  it('back closes the code field', async () => {
+    const phone = await unpaired()
+    await userEvent.click(button('Enter code'))
+    let handled = false
+    act(() => { handled = phone.back() })
+    expect(handled).toBe(true)
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(phone.back()).toBe(false)
+  })
+})
+
+describe('opening', () => {
+  it('opens one session under StrictMode, whose back button works once', async () => {
+    const phone = fakeHost({ files: files(), code: CODE })
+    render(<StrictMode><MobileApp host={phone.host} /></StrictMode>)
+    await todayTab()
+    await settle()
+    expect(phone.log.filter((l) => l === 'open')).toHaveLength(1)
+    expect(phone.sessions).toHaveLength(1)
+    await userEvent.click(button('Capture'))
+    act(() => { expect(phone.back()).toBe(true) })
+    expect(phone.back()).toBe(false)
+  })
+
+  it('a code that cannot be read: Try again, never the welcome; the code stays', async () => {
+    const phone = fakeHost({ files: files(), code: CODE })
+    phone.fail.add('open')
+    render(<MobileApp host={phone.host} />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Flow' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Enter code' })).toBeNull()
+    expect(await phone.settings.get(SYNC_CODE)).toBe(CODE)
+    phone.fail.clear()
+    act(() => phone.resume())
+    await todayTab()
+  })
+})
+
+describe('the app', () => {
+  it('five tabs in order; + opens the capture sheet and keeps the tab', async () => {
+    await paired()
+    const nav = await todayTab()
+    expect(within(nav).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(['Today', 'Board', 'Capture', 'Calendar', 'Parking'])
+    for (const b of within(nav).getAllByRole('button')) expect(b).toHaveClass('m-hit')
+    await userEvent.click(within(nav).getByRole('button', { name: 'Board' }))
+    expect(within(nav).getByRole('button', { name: 'Board' })).toHaveAttribute('aria-current', 'page')
+    expect(within(nav).getByRole('button', { name: 'Today' })).not.toHaveAttribute('aria-current')
+    expect(screen.getByRole('heading', { level: 1, name: 'Board' })).toBeInTheDocument()
+    await userEvent.click(within(nav).getByRole('button', { name: 'Capture' }))
+    expect(screen.getByRole('dialog', { name: 'Capture' })).toBeInTheDocument()
+    expect(within(nav).getByRole('button', { name: 'Board' })).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('back closes the capture sheet first', async () => {
+    const phone = await paired()
+    await userEvent.click(button('Capture'))
+    let handled = false
+    act(() => { handled = phone.back() })
+    expect(handled).toBe(true)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    act(() => { handled = phone.back() })
+    expect(handled).toBe(false)
+  })
+
+  it('back goes from a sheet to the Settings sub-screen, Settings, then the tab', async () => {
+    const phone = await paired()
+    await userEvent.click(button('Settings'))
+    expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument()
+    act(() => ctx.openScreen('projects'))
+    act(() => ctx.openSheet({ kind: 'capture' }))
+    act(() => { phone.back() })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('heading', { level: 1, name: 'Projects' })).toBeInTheDocument()
+    act(() => { phone.back() })
+    expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument()
+    await userEvent.click(button('Back'))
+    expect(screen.getByRole('heading', { level: 1, name: 'Today' })).toBeInTheDocument()
+    expect(phone.back()).toBe(false)
+  })
+
+  it('a tab leaves Settings', async () => {
+    const phone = await paired()
+    await userEvent.click(button('Settings'))
+    await userEvent.click(button('Today'))
+    expect(screen.getByRole('heading', { level: 1, name: 'Today' })).toBeInTheDocument()
+    expect(phone.back()).toBe(false)
+  })
+
+  it('resume on the next day shows the new today', async () => {
+    const phone = await paired()
+    expect(await screen.findByText('Now')).toBeInTheDocument()
+    expect(screen.queryByText('Next day')).toBeNull()
+    phone.clock.now = new Date(2026, 11, 8, 7, 0)
+    act(() => phone.resume())
+    expect(await screen.findByText('Next day')).toBeInTheDocument()
+    await waitFor(() => expect(phone.sessions[0].files[PROJECT]).not.toContain('scheduled'))
+  })
+
+  it('pause stores the last edit', async () => {
+    const phone = await paired()
+    await settle()
+    phone.log.length = 0
+    act(() => {
+      ctx.flow.apply((d) => addTask(d, 'a', 'Last', 'todo', '2026-12-07'))
+      phone.pause()
+    })
+    await waitFor(() => expect(phone.log).toContain('flush'))
+    await settle()
+    expect(phone.log).toEqual([`write ${PROJECT}`, 'flush'])
+    expect(phone.sessions[0].files[PROJECT]).toContain('Last')
+  })
+
+  it('a refused code later keeps the app open, with its status', async () => {
+    const phone = await paired()
+    act(() => phone.sessions[0].setStatus('denied'))
+    await settle()
+    expect(ctx.status).toBe('denied')
+    expect(phone.sessions[0].stopped).toBe(false)
+  })
+
+  it('stopSyncing writes the last edit, stops, and shows the welcome', async () => {
+    const phone = await paired()
+    await settle()
+    phone.log.length = 0
+    await act(async () => {
+      ctx.flow.apply((d) => addTask(d, 'a', 'Last', 'todo', '2026-12-07'))
+      await ctx.stopSyncing()
+    })
+    await welcome()
+    expect(phone.log).toEqual([`write ${PROJECT}`, 'stop'])
+    expect(await phone.settings.get(SYNC_CODE)).toBeNull()
+  })
+
+  it('a code that cannot be cleared is logged; the welcome still shows', async () => {
+    const phone = await paired()
+    phone.fail.add('stop')
+    await act(() => ctx.stopSyncing())
+    await welcome()
+    expect(phone.local.files['flow-issues.log']).toContain('stop failed')
+  })
+
+  it('joinWithCode writes the last edit, then opens the new session', async () => {
+    const phone = await paired()
+    await settle()
+    phone.log.length = 0
+    await act(async () => {
+      ctx.flow.apply((d) => addTask(d, 'a', 'Last', 'todo', '2026-12-07'))
+      expect(await ctx.joinWithCode('nonsense')).toBe(false)
+      expect(await ctx.joinWithCode(OTHER_CODE)).toBe(true)
+    })
+    expect(phone.log).toEqual([`write ${PROJECT}`, 'join'])
+    expect(phone.sessions[0].stopped).toBe(true)
+    expect(screen.queryByRole('navigation')).toBeNull()
+    phone.sessions[1].setReady()
+    await todayTab()
+    expect(ctx.session.code).toBe(OTHER_CODE)
+  })
+
+  it('a failed joinWithCode opens the stored code again', async () => {
+    const phone = await paired()
+    phone.fail.add('join')
+    await act(async () => { expect(await ctx.joinWithCode(OTHER_CODE)).toBe(false) })
+    await todayTab()
+    expect(ctx.session).toBe(phone.sessions[1])
+    expect(phone.sessions[1].stopped).toBe(false)
+    expect(ctx.session.code).toBe(CODE)
+  })
+})
+
+describe('BottomSheet', () => {
+  function Demo() {
+    const [open, setOpen] = useState<'a' | 'b' | null>(null)
+    return (
+      <>
+        <button onClick={() => setOpen('a')}>Open</button>
+        {open === 'a' && <BottomSheet key="a" title="First" onClose={() => setOpen(null)}><button onClick={() => setOpen('b')}>Next</button></BottomSheet>}
+        {open === 'b' && <BottomSheet key="b" title="Second" onClose={() => setOpen(null)}><input aria-label="Text" autoFocus /></BottomSheet>}
+      </>
+    )
+  }
+
+  it('focus moves in, stays in, and returns, also after one sheet replaced another', async () => {
+    render(<Demo />)
+    await userEvent.click(button('Open'))
+    expect(screen.getByRole('dialog', { name: 'First' })).toHaveFocus()
+    await userEvent.click(button('Next'))
+    expect(screen.getByRole('textbox')).toHaveFocus()
+    await userEvent.tab()
+    expect(button('Close')).toHaveFocus()
+    await userEvent.tab({ shift: true })
+    expect(screen.getByRole('textbox')).toHaveFocus()
+    await userEvent.click(button('Close'))
+    expect(button('Open')).toHaveFocus()
+  })
+
+  it('a tap on the backdrop closes it, a tap inside does not; Escape closes it in the app', async () => {
+    await paired()
+    await userEvent.click(button('Capture'))
+    fireEvent.click(screen.getByRole('dialog'))
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    await userEvent.click(screen.getByTestId('sheet-backdrop'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await userEvent.click(button('Capture'))
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(button('Capture')).toHaveFocus()
+  })
+
+  it('stays above the on-screen keyboard', async () => {
+    const viewport = Object.assign(new EventTarget(), { height: window.innerHeight, offsetTop: 0, scale: 1 })
+    vi.stubGlobal('visualViewport', viewport)
+    try {
+      render(<Demo />)
+      await userEvent.click(button('Open'))
+      const root = screen.getByRole('dialog').parentElement!
+      expect(root.style.getPropertyValue('--m-keyboard')).toBe('0px')
+      viewport.height -= 300
+      viewport.dispatchEvent(new Event('resize'))
+      expect(root.style.getPropertyValue('--m-keyboard')).toBe('300px')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})

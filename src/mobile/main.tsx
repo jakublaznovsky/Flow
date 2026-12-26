@@ -10,6 +10,7 @@ import type { MobileHost } from './host'
 import { MobileSettings } from './mobileSettings'
 import { applyTheme } from './theme'
 import { MobileApp } from './ui/MobileApp'
+import { OpenFailed } from './ui/OpenFailed'
 
 async function openDevice(): Promise<MobileHost> {
   const local = new CapacitorFileStore('local')
@@ -21,14 +22,20 @@ async function openDevice(): Promise<MobileHost> {
   }
 }
 
+const root = createRoot(document.getElementById('root')!)
+
 async function start() {
-  const host = Capacitor.isNativePlatform() ? await openDevice() : browserHost()
-  applyTheme(await host.settings.get('theme')) // before the first render: no flash of the other theme
-  createRoot(document.getElementById('root')!).render(
-    <StrictMode>
-      <MobileApp host={host} />
-    </StrictMode>,
-  )
+  try {
+    const host = Capacitor.isNativePlatform() ? await openDevice() : browserHost()
+    applyTheme(await host.settings.get('theme')) // before the first render: no flash of the other theme
+    root.render(
+      <StrictMode>
+        <MobileApp host={host} />
+      </StrictMode>,
+    )
+  } catch {
+    root.render(<OpenFailed onRetry={() => void start()} />)
+  }
 }
 
 void start()
