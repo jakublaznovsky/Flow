@@ -22,7 +22,7 @@ function event<T extends boolean | void>() {
   }
 }
 
-export type FakeSession = MobileSession & { files: Record<string, string>; setStatus(s: SyncStatus): void; setReady(): void; stopped: boolean }
+export type FakeSession = MobileSession & { files: Record<string, string>; setStatus(s: SyncStatus): void; setReady(): void; stopped: boolean; woken: number[] }
 
 /**
  * A phone in memory with a fake sync session (tests only). `files`: what the space holds; with
@@ -55,6 +55,8 @@ export function fakeHost({ files = {}, code, now = new Date(2026, 11, 7, 10, 0) 
       files: store.files,
       code: withCode,
       stopped: false,
+      woken: [],
+      wake: (awayMs) => { s.woken.push(awayMs) },
       ready: ready ? Promise.resolve() : new Promise((resolve) => { setReady = resolve }),
       setReady: () => setReady(),
       status: () => status,

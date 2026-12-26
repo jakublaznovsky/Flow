@@ -44,6 +44,8 @@ export interface MobileSession {
    * never sync must not hold up the rest). Stays pending when neither comes (`denied`, offline, stopped).
    */
   ready: Promise<void>
+  /** The app is back after `awayMs` in the background: see `Connection.wake`. */
+  wake(awayMs: number): void
   /** Save everything now; rejects (logged) when a document could not be saved. */
   flush(): Promise<void>
   /** Save everything and close; the code stays. Never rejects: what could not be saved is logged. */
@@ -174,6 +176,7 @@ async function start(code: string, deps: MobileDeps, today: () => ISODate): Prom
       ready,
       status: () => conn.status(),
       onStatus: (cb) => conn.onStatus(cb),
+      wake: (awayMs) => { if (!stopped) conn.wake(awayMs) },
       flush: async () => {
         if (stopped) return stopped // a later session may own the documents now
         try {

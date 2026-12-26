@@ -44,6 +44,8 @@ export class SessionControl {
    * Keychain) as missing, so it is looked for again on resume and before another one is stored.
    */
   private unsure = false
+  /** When the app went to the background (ms); null while it is in front. */
+  private pausedAt: number | null = null
 
   constructor(host: MobileHost) {
     this.host = host
@@ -69,8 +71,10 @@ export class SessionControl {
     void this.inOrder(() => this.openStored(this.turn))
   }
 
-  /** The app is back: try again to read what could not be read. A welcome only changes when that finds something. */
+  /** The app is back: connect again, and try again to read what could not be read. A welcome only changes when that finds something. */
   resume(): void {
+    this.current?.wake(this.pausedAt === null ? 0 : this.host.now().getTime() - this.pausedAt)
+    this.pausedAt = null
     this.retry()
     if (this.phase.at !== 'welcome') return
     const turn = this.turn
@@ -120,6 +124,7 @@ export class SessionControl {
 
   /** The app goes to the background: everything typed (`beforePause`) or applied so far reaches the disk. */
   async pause(): Promise<void> {
+    this.pausedAt = this.host.now().getTime()
     for (const cb of this.unapplied) {
       try {
         cb()

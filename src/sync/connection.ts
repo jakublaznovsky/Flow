@@ -24,6 +24,8 @@ const HELLO_TIMEOUT_MS = 15_000
 const MAX_RETRY_MS = 60_000
 /** After the server closes every socket for a rotation: come back quickly (the old secret is then denied). */
 const ROTATED_RETRY_MS = 200
+/** Away longer than this, an open socket may be dead without a close event (`wake`). */
+const STALE_MS = 30_000
 const CLOSE_ROTATED = 4001
 const OPEN = 1
 
@@ -88,6 +90,8 @@ export async function rotate(baseUrl: string, p: Pairing): Promise<Pairing> {
  * last (server/src/spaceObject.ts): the index cannot settle before that announcement ends, so
  * documents this device has never heard of have arrived by then.
  *
+ * `wake` is for the phone, whose app is suspended in the background (the desktop never calls it).
+ *
  * Frames and closes from a socket that has been replaced or stopped are ignored. `start` after
  * `stop` does nothing (make a new Connection).
  */
@@ -142,6 +146,21 @@ export class Connection {
     this.clearTimer()
     this.drop()
     this.listeners.clear()
+  }
+
+  /**
+   * The app is back after `awayMs` in the background: without a socket, connect now with the
+   * back-off started over; after a long time, replace the socket, open or not (the server or the
+   * network may have dropped it unnoticed). Every document is announced again on the new one, so
+   * nothing unsent or unanswered is lost.
+   */
+  wake(awayMs: number): void {
+    if (!this.started || this.stopped || this.ended()) return
+    this.retryMs = FIRST_RETRY_MS
+    if (this.ws && awayMs <= STALE_MS) return
+    if (this.authed) this.set('syncing')
+    this.drop()
+    this.connect()
   }
 
   status(): SyncStatus {

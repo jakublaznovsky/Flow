@@ -390,3 +390,31 @@ describe('flush and stop', () => {
     expect(save).not.toHaveBeenCalled()
   })
 })
+
+describe('wake', () => {
+  it('after a long time away, changes of the computer arrive although the old socket never closed', async () => {
+    const p = phone()
+    const server = await p.serverFor(SPACE)
+    const s = live(await joinMobile(codeOf(SPACE), p.settings, p.deps, today))
+    await vi.waitFor(() => expect(s.status()).toBe('synced'))
+    server.detach() // half-dead: neither side is told
+    server.setText('inbox.md', null, inbox('Meanwhile'))
+    await server.flush()
+    await drain()
+    expect(await s.store.read('inbox.md')).toBeNull()
+    expect(s.status()).toBe('synced') // which is not true
+    s.wake(5 * 60_000)
+    await vi.waitFor(async () => expect(await s.store.read('inbox.md')).toBe(inbox('Meanwhile')))
+    await vi.waitFor(() => expect(s.status()).toBe('synced'))
+  })
+
+  it('a stopped session opens no socket', async () => {
+    const p = phone()
+    await p.serverFor(SPACE)
+    const s = live(await joinMobile(codeOf(SPACE), p.settings, p.deps, today))
+    const stopping = s.stop()
+    s.wake(5 * 60_000)
+    await stopping
+    expect(FakeSocket.all).toHaveLength(1)
+  })
+})

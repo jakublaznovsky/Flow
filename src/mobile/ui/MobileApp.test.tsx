@@ -435,6 +435,15 @@ describe('the app', () => {
     await waitFor(() => expect(phone.sessions[0].files[PROJECT]).not.toContain('scheduled'))
   })
 
+  it('resume wakes the connection, and tells how long the app was away', async () => {
+    const phone = await paired()
+    act(() => phone.pause())
+    phone.clock.now = new Date(2026, 11, 7, 10, 5)
+    act(() => phone.resume())
+    act(() => phone.resume()) // Android can also report one without a pause
+    expect(phone.sessions[0].woken).toEqual([5 * 60_000, 0])
+  })
+
   it('pause stores the last edit', async () => {
     const phone = await paired()
     await settle()

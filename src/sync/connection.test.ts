@@ -263,6 +263,109 @@ describe('Connection', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  describe('wake (the phone app is back)', () => {
+    const MINUTE = 60_000
+
+    it('while waiting for a retry: connects now, with the back-off started over', async () => {
+      vi.useFakeTimers()
+      const client = await open()
+      const c = conn(BASE, pairing, client, factory)
+      c.start()
+      for (const wait of [1000, 2000, 4000]) {
+        last().drop()
+        vi.advanceTimersByTime(wait)
+      }
+      last().drop() // the next retry would be in 8 s
+      const n = FakeSocket.all.length
+      c.wake(0)
+      expect(FakeSocket.all).toHaveLength(n + 1)
+      last().drop()
+      vi.advanceTimersByTime(1000)
+      expect(FakeSocket.all).toHaveLength(n + 2)
+      vi.advanceTimersByTime(8000) // the timer from before is gone
+      expect(FakeSocket.all).toHaveLength(n + 2)
+    })
+
+    it('open, after a long time away: a new socket, never `offline`, and changes made meanwhile are sent', async () => {
+      const client = await open()
+      const server = await open()
+      const c = conn(BASE, pairing, client, factory)
+      c.start()
+      serve(last(), server)
+      await drain()
+      expect(c.status()).toBe('synced')
+      const old = last()
+      old.server = null // half-dead: takes frames, never answers
+      client.setText('inbox.md', null, INBOX('Written on the train'))
+      await client.flush() // sent into the void
+      client.setText('notes.md', null, 'Not saved yet\n')
+      const seen = track(c)
+      c.wake(MINUTE)
+      expect(old.closedWith).toBe(1000)
+      expect(last()).not.toBe(old)
+      serve(last(), server)
+      old.drop() // its late close changes nothing
+      await drain()
+      await client.flush()
+      await drain()
+      expect(server.text('inbox.md')).toBe(INBOX('Written on the train'))
+      expect(server.text('notes.md')).toBe('Not saved yet\n')
+      expect(c.status()).toBe('synced')
+      expect(seen).not.toContain('offline')
+      expect(FakeSocket.all).toHaveLength(2)
+
+      seen.length = 0
+      c.wake(MINUTE) // nothing to send: "Synced" is not claimed until the server answers
+      expect(seen).toEqual(['syncing'])
+      serve(last(), server)
+      await drain()
+      expect(seen.at(-1)).toBe('synced')
+      expect(seen).not.toContain('offline')
+    })
+
+    it('open, after a short time away: nothing happens', async () => {
+      const client = await open()
+      const c = conn(BASE, pairing, client, factory)
+      c.start()
+      serve(last(), await open())
+      await drain()
+      const seen = track(c)
+      c.wake(10_000)
+      expect(FakeSocket.all).toHaveLength(1)
+      expect(seen).toEqual([])
+    })
+
+    it('still connecting: a socket from before a long time away is replaced, a new one is left alone', async () => {
+      const client = await open()
+      const c = conn(BASE, pairing, client, factory)
+      c.start()
+      c.wake(0)
+      expect(FakeSocket.all).toHaveLength(1)
+      c.wake(MINUTE)
+      expect(FakeSocket.all).toHaveLength(2)
+      expect(FakeSocket.all[0].closedWith).toBe(1000)
+    })
+
+    it('never wakes a connection that was refused, is outdated, was stopped or has not started', async () => {
+      const refused = conn(BASE, pairing, await open(), factory)
+      refused.wake(MINUTE)
+      expect(FakeSocket.all).toHaveLength(0)
+      refused.start()
+      last().open()
+      last().deliver({ t: 'denied', reason: 'secret' })
+      const outdated = conn(BASE, pairing, await open(storageWithSchema(2)), factory)
+      outdated.start()
+      const stopped = conn(BASE, pairing, await open(), factory)
+      stopped.start()
+      stopped.stop()
+      const n = FakeSocket.all.length
+      for (const c of [refused, outdated, stopped]) c.wake(MINUTE)
+      expect(FakeSocket.all).toHaveLength(n)
+      expect(refused.status()).toBe('denied')
+      expect(outdated.status()).toBe('outdated')
+    })
+  })
+
   it('start with a space already at a newer schema → outdated without opening a socket', async () => {
     const client = await open(storageWithSchema(2))
     const issues: string[] = []
