@@ -315,7 +315,7 @@ Data is Markdown files with YAML frontmatter in a user-chosen folder. See
   and `deleted/**` stay on the phone, never synced. A twin that does not parse shows its last good text
   (cache per path); without one, a save with a base only merges and one without is refused. Works
   offline: a stored code opens at once whatever the server says; only a join waits for data (Cancel).
-  Documents are native files (Filesystem `Directory.Data`; write `.tmp` → `.new` → name, because a
+  Documents are native files (Filesystem; iOS `Directory.LibraryNoCloud`, left out of backups; Android `Directory.Data`; write `.tmp` → `.new` → name, because a
   native rename is not atomic), never WebView storage. The code lives only in secure storage: one left
   by an earlier install is dropped; an unreadable one shows "Try again" (iOS can report a locked one as
   missing: the welcome looks again on resume and before storing another). Other settings are in

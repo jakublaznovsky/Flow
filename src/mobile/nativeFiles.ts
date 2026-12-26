@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core'
 import { Directory, Filesystem, type Encoding, type FilesystemPlugin } from '@capacitor/filesystem'
 
 /** The part of Capacitor's Filesystem used here (the tests have one in memory). */
@@ -8,7 +9,11 @@ const TMP = '.tmp'
 /** Written completely, not yet in place of the file it replaces. */
 const NEW = '.new'
 
-const directory = Directory.Data
+/**
+ * The app's private data. On iOS that is `Library/NoCloud`, which iCloud and Finder backups leave
+ * out: the plugin makes it with the first folder in it and marks it so on every call.
+ */
+const privateDirectory = () => (Capacitor.getPlatform() === 'ios' ? Directory.LibraryNoCloud : Directory.Data)
 
 /** Android and iOS reject with these codes (messages differ); the browser version has only a message. */
 const isMissing = (e: unknown) =>
@@ -22,7 +27,7 @@ const messageOf = (e: unknown) => (e as { message?: string } | null)?.message ??
 export const isReserved = (path: string) => path.endsWith(TMP) || path.endsWith(NEW)
 
 /**
- * Files under one folder of the app's private data (`Directory.Data`). Contents are text in
+ * Files under one folder of the app's private data (`privateDirectory`). Contents are text in
  * `encoding`, or base64 without one.
  *
  * The plugin's `rename` is not atomic: on Android and iOS it deletes the target, then moves. So a
@@ -39,6 +44,7 @@ export const isReserved = (path: string) => path.endsWith(TMP) || path.endsWith(
 export class NativeFiles {
   private readonly root: string
   private readonly fs: FsApi
+  private readonly directory = privateDirectory()
   /** The last operation per path, and the last listing; they never reject. */
   private readonly tails = new Map<string, Promise<unknown>>()
   private listing: Promise<unknown> = Promise.resolve()
@@ -67,7 +73,7 @@ export class NativeFiles {
   remove(path: string): Promise<void> {
     return this.onPath(path, async () => {
       for (const p of [path + NEW, path, path + TMP]) {
-        await this.fs.deleteFile({ path: this.full(p), directory }).catch((e) => { if (!isMissing(e)) throw e })
+        await this.fs.deleteFile({ path: this.full(p), directory: this.directory }).catch((e) => { if (!isMissing(e)) throw e })
       }
     })
   }
@@ -76,7 +82,7 @@ export class NativeFiles {
   list(dir: string): Promise<string[]> {
     const result = Promise.all([this.listing, ...this.tails.values()]).then(async () => {
       try {
-        const { files } = await this.fs.readdir({ path: dir === '' ? this.root : this.full(dir), directory })
+        const { files } = await this.fs.readdir({ path: dir === '' ? this.root : this.full(dir), directory: this.directory })
         const names = files.filter((f) => f.type === 'file' && !f.name.endsWith(TMP))
           .map((f) => (f.name.endsWith(NEW) ? f.name.slice(0, -NEW.length) : f.name))
         return [...new Set(names)]
@@ -112,7 +118,7 @@ export class NativeFiles {
 
   private async readFile(path: string, encoding?: Encoding): Promise<string | null> {
     try {
-      return (await this.fs.readFile({ path: this.full(path), directory, encoding })).data as string // a Blob only for files stored as one
+      return (await this.fs.readFile({ path: this.full(path), directory: this.directory, encoding })).data as string // a Blob only for files stored as one
     } catch (e) {
       if (isMissing(e)) return null
       throw e
@@ -122,21 +128,21 @@ export class NativeFiles {
   private async writeNow(path: string, data: string, encoding?: Encoding): Promise<void> {
     const full = this.full(path)
     await this.makeDir(full.slice(0, full.lastIndexOf('/')))
-    await this.fs.writeFile({ path: full + TMP, data, directory, encoding })
+    await this.fs.writeFile({ path: full + TMP, data, directory: this.directory, encoding })
     await this.rename(path + NEW, path).catch((e) => { if (!isMissing(e)) throw e })
     await this.rename(path + TMP, path + NEW)
     await this.rename(path + NEW, path)
   }
 
   private rename(from: string, to: string): Promise<void> {
-    return this.fs.rename({ from: this.full(from), to: this.full(to), directory, toDirectory: directory })
+    return this.fs.rename({ from: this.full(from), to: this.full(to), directory: this.directory, toDirectory: this.directory })
   }
 
   /** One at a time: two overlapping calls for the same new folder make one of them fail on Android. */
   private makeDir(path: string): Promise<void> {
     const result = this.making.then(async () => {
       if (this.made.has(path)) return
-      await this.fs.mkdir({ path, directory, recursive: true }).catch((e) => { if (!isExisting(e)) throw e })
+      await this.fs.mkdir({ path, directory: this.directory, recursive: true }).catch((e) => { if (!isExisting(e)) throw e })
       this.made.add(path)
     })
     this.making = result.catch(() => {})
