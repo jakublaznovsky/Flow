@@ -122,6 +122,17 @@ describe('Plan menu on task cards', () => {
     await waitFor(() => expect(store.files['projects/flow-app.md']).toContain('scheduled: 2026-11-20'))
   })
 
+  it.each(['12026-11-20', '0050-11-20'])('Pick a date… never plans for %s', async (value) => {
+    const { store, user } = await setup()
+    await user.click(screen.getByRole('button', { name: 'Plan Set up Tauri' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Pick a date…' }))
+    fireEvent.change(screen.getByLabelText('Pick a date'), { target: { value } })
+    expect(screen.getByLabelText('Pick a date')).toHaveValue(value)
+    await user.click(screen.getByRole('button', { name: 'Set' }))
+    expect(screen.getByRole('menu')).toBeInTheDocument()
+    expect(store.files['projects/flow-app.md']).toBe(seed()['projects/flow-app.md'])
+  })
+
   it('Escape closes it and returns focus; arrows move; an outside click closes it', async () => {
     const { user } = await setup()
     const button = screen.getByRole('button', { name: 'Plan Set up Tauri' })

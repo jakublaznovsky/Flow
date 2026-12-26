@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { isISODate } from '../../model/dates'
 import { planTask } from '../../model/schedule'
 import type { ISODate } from '../../model/types'
 import { BottomSheet } from './BottomSheet'
@@ -19,10 +20,10 @@ export function ScheduleSheet({ taskRef }: { taskRef: string }) {
   }
   return (
     <BottomSheet title="Schedule" onClose={closeSheet}>
-      <form className="m-form" onSubmit={(e) => { e.preventDefault(); plan(date) }}>
+      <form className="m-form" onSubmit={(e) => { e.preventDefault(); if (isISODate(date)) plan(date) }}>
         <p className="m-muted m-clamp">{task.title}</p>
-        <input type="date" className="m-field" aria-label="Pick a date" value={date} onChange={(e) => setDate(e.target.value)} />
-        <button type="submit" className="m-hit m-btn is-primary" disabled={!date}>Set</button>
+        <input type="date" className="m-field" max="9999-12-31" aria-label="Pick a date" value={date} onChange={(e) => setDate(e.target.value)} />
+        <button type="submit" className="m-hit m-btn is-primary" disabled={!isISODate(date)}>Set</button>
         {task.scheduled !== undefined && <button type="button" className="m-hit m-btn" onClick={() => plan(null)}>Remove date</button>}
       </form>
     </BottomSheet>

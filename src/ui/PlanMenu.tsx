@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
-import { addDays, dayParts, weekStart } from '../model/dates'
+import { addDays, dayParts, isISODate, weekStart } from '../model/dates'
 import type { ISODate } from '../model/types'
 
 interface Props {
@@ -121,7 +121,7 @@ export default function PlanMenu({ title, today, scheduled, inToday, onPlan }: P
   const dateRef = useRef<HTMLInputElement>(null)
   const applyPicked = () => {
     const v = dateRef.current?.value ?? ''
-    if (/^\d{4}-\d{2}-\d{2}$/.test(v)) choose(v)
+    if (isISODate(v)) choose(v)
   }
 
   const item = (label: string, onClick: () => void, isCurrent: boolean, key?: string) => (

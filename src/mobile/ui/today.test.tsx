@@ -151,6 +151,13 @@ describe('menu', () => {
     expect(screen.queryByRole('button', { name: 'Remove date' })).toBeNull()
     fireEvent.change(date, { target: { value: '' } })
     expect(button('Set')).toBeDisabled()
+    for (const value of ['12026-12-11', '0050-12-11']) { // a year still being typed
+      fireEvent.change(date, { target: { value } })
+      expect(date).toHaveValue(value)
+      expect(button('Set')).toBeDisabled()
+      fireEvent.submit(date.closest('form')!)
+      expect(task('flow-app/t3')!.status).toBe('today')
+    }
     fireEvent.change(date, { target: { value: '2026-12-11' } })
     expect(task('flow-app/t3')!.status).toBe('today')
     await userEvent.click(button('Set'))
