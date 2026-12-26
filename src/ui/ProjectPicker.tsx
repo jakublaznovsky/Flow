@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { PromoteTo } from '../model/inbox'
+import { useEnter } from './useEnter'
 
 interface Props {
   projects: { slug: string; title: string }[]
@@ -85,11 +86,9 @@ export default function ProjectPicker({ projects, onChoose, onCreate, onCancel, 
     else if (e.key === 'ArrowUp') { e.preventDefault(); setIndex((i) => Math.max(i - 1, 0)) }
     else if (e.key === 'Enter') { e.preventDefault(); pick(index) }
   }
+  useEnter(inputRef, () => { if (name.trim()) onCreate(name.trim()) })
   const onNameKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') {
-      e.preventDefault()
-      if (name.trim()) onCreate(name.trim())
-    } else if (e.key === 'Escape') {
+    if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
       backToList()

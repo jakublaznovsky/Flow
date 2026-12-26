@@ -1,7 +1,8 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { addInboxItem } from '../../model/inbox'
 import { addTask } from '../../model/tasks'
 import { INBOX_PATH, projectPath } from '../../model/types'
+import { useEnter } from '../../ui/useEnter'
 import type { MobileHost } from '../host'
 import { BottomSheet } from './BottomSheet'
 import { ChevronIcon } from './icons'
@@ -37,33 +38,30 @@ export function CaptureSheet() {
     drafts.set(host, value)
     setText(value)
   }
+  /** Set by the first of two quick taps, which can both come before the sheet is gone. */
+  const saved = useRef(false)
   /** Into the project `slug`, or the Parking lot. When its file cannot be written, the sheet stays open with the text. */
   const save = (slug: string | null) => {
     const line = text.replace(/\s*[\r\n]+\s*/g, ' ')
-    let saved = false
+    if (saved.current) return
     flow.apply((d) => {
       if (d.skipped.includes(slug ? projectPath(slug) : INBOX_PATH)) return { data: d, changed: [] }
       const c = slug ? addTask(d, slug, line, 'todo', today) : addInboxItem(d, line, today)
-      saved = c.changed.length > 0
+      saved.current = c.changed.length > 0
       return c
     })
-    if (!saved) return
+    if (!saved.current) return
     if (slug) flow.remember(slug)
     drafts.delete(host)
     closeSheet()
   }
-  const onKeyDown = (e: KeyboardEvent) => {
-    // 229: Safari reports the Enter that ended a composition after it, no longer as composing.
-    if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.keyCode === 229) return
-    e.preventDefault()
-    save(null)
-  }
+  useEnter(field, () => save(null))
   return (
     <BottomSheet title="Capture" onClose={closeSheet}>
       <form className="m-form" onSubmit={(e) => { e.preventDefault(); save(null) }}>
         <textarea
           ref={field} className="m-field m-capture" aria-label="Capture a thought" placeholder="Capture a thought" rows={2}
-          autoFocus autoComplete="off" enterKeyHint="done" value={text} onChange={(e) => change(e.target.value)} onKeyDown={onKeyDown}
+          autoFocus autoComplete="off" enterKeyHint="done" value={text} onChange={(e) => change(e.target.value)}
         />
         <button type="submit" className="m-hit m-btn is-primary" disabled={blank}>Save to Parking lot</button>
         {project && (

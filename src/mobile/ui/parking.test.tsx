@@ -103,6 +103,52 @@ describe('capture', () => {
     expect(inbox()).not.toContain('かな')
   })
 
+  // Some Android keyboards send 229 for every key; the line break itself then tells a plain Enter.
+  it.each([
+    ['insertLineBreak', null], ['insertParagraph', null], ['insertText', '\n'],
+  ])('Enter that only comes as a line break saves once (%s)', async (inputType, data) => {
+    await open()
+    const before = inbox()
+    await capture()
+    await userEvent.type(field(), 'Call the plumber')
+    fireEvent.keyDown(field(), { key: 'Enter', keyCode: 229 })
+    const target = field()
+    const typed = new InputEvent('beforeinput', { inputType, data, bubbles: true, cancelable: true })
+    fireEvent(target, typed)
+    expect(typed.defaultPrevented).toBe(true)
+    expect(inbox()).toEqual([...before, 'Call the plumber'])
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('a line break within a composition, or other input, does not save', async () => {
+    await open()
+    const before = inbox()
+    await capture()
+    await userEvent.type(field(), 'かな')
+    for (const init of [
+      { inputType: 'insertLineBreak', isComposing: true },
+      { inputType: 'insertText', data: 'a\nb' },
+      { inputType: 'insertFromPaste', data: '\n' },
+      { inputType: 'insertCompositionText', data: 'かな', isComposing: true },
+    ]) {
+      const typed = new InputEvent('beforeinput', { ...init, bubbles: true, cancelable: true })
+      fireEvent(field(), typed)
+      expect(typed.defaultPrevented).toBe(false)
+    }
+    expect(dialog()).toBeInTheDocument()
+    expect(inbox()).toEqual(before)
+  })
+
+  it('a double tap on Save adds one item', async () => {
+    await open()
+    const before = inbox()
+    await capture()
+    await userEvent.type(field(), 'Call the plumber')
+    const save = button('Save to Parking lot')
+    act(() => { save.click(); save.click() }) // the second before the sheet is gone
+    expect(inbox()).toEqual([...before, 'Call the plumber'])
+  })
+
   it('line breaks in pasted or dictated text become spaces', async () => {
     await open()
     await capture()
@@ -315,5 +361,39 @@ describe('move to project', () => {
     await pick()
     await remote('inbox.md', `---\nitems:\n  - id: i1\n    text: Look into Spanish podcasts\n    created: ${TODAY}\n---\n`)
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it("closes when another device changes its item's text", async () => {
+    const { remote, files } = await open()
+    await pick()
+    await remote('inbox.md', files['inbox.md'].replace(NOTEBOOK, 'Buy two notebooks'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(item('Buy two notebooks')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['inbox.md', 'Garden shed'], ['projects/garden-shed.md', 'Garden shed'], ['inbox.md', '+ New project'],
+  ])('with %s unreadable, choosing "%s" changes nothing', async (path, name) => {
+    const { phone, remote } = await open()
+    await remote(path, '---\ntitle: [\n---\n')
+    const before = ctx.flow.data
+    await pick()
+    await userEvent.click(option(name))
+    if (name === '+ New project') await userEvent.type(screen.getByRole('textbox', { name: 'New project name' }), 'Stationery{Enter}')
+    expect(ctx.flow.data).toBe(before)
+    expect(inbox()).toContain(NOTEBOOK)
+    expect(await phone.settings.get('lastProject')).toBeUndefined()
+  })
+
+  it('Enter that ends an IME composition in the project name does not create it', async () => {
+    await open()
+    await pick()
+    await userEvent.click(option('+ New project'))
+    const name = screen.getByRole('textbox', { name: 'New project name' })
+    await userEvent.type(name, 'かな')
+    fireEvent.keyDown(name, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(name, { key: 'Enter', keyCode: 229 })
+    expect(name).toHaveValue('かな')
+    expect(inbox()).toContain(NOTEBOOK)
   })
 })
