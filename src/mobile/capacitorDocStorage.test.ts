@@ -39,10 +39,8 @@ describe('CapacitorDocStorage', () => {
   it('knows a missing file in the browser wording too', async () => {
     const fs = new FakeFs()
     fs.readFile = async () => { throw new Error('File does not exist.') }
-    fs.readdir = async () => { throw new Error('Folder does not exist.') }
     const s = new CapacitorDocStorage('s1', fs)
     expect(await s.load('index')).toBeNull()
-    expect(await s.keys()).toEqual([])
   })
 
   it('rejects when a document or the folder cannot be read', async () => {

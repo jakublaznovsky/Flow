@@ -17,7 +17,7 @@ const privateDirectory = () => (Capacitor.getPlatform() === 'ios' ? Directory.Li
 
 /** Android and iOS reject with these codes (messages differ); the browser version has only a message. */
 const isMissing = (e: unknown) =>
-  codeOf(e) === 'OS-PLUG-FILE-0008' || (codeOf(e) === undefined && /^(File|Folder|Entry) does not exist\.$/.test(messageOf(e)))
+  codeOf(e) === 'OS-PLUG-FILE-0008' || (codeOf(e) === undefined && /^(File|Entry) does not exist\.$/.test(messageOf(e)))
 const isExisting = (e: unknown) =>
   codeOf(e) === 'OS-PLUG-FILE-0010' || (codeOf(e) === undefined && messageOf(e) === 'Current directory does already exist.')
 const codeOf = (e: unknown) => (e as { code?: string } | null)?.code
@@ -39,7 +39,8 @@ export const isReserved = (path: string) => path.endsWith(TMP) || path.endsWith(
  * during a copy to `x.new` leaves it incomplete. Within one folder that rename is not expected to fail.
  *
  * Work on one path runs in call order. A listing runs alone, because the plugin fails or leaves
- * files out when they are renamed meanwhile. Only a missing file reads as null; any other error rejects.
+ * files out when they are renamed meanwhile. Only a missing file reads as null; any other
+ * error rejects.
  */
 export class NativeFiles {
   private readonly root: string
@@ -78,18 +79,18 @@ export class NativeFiles {
     })
   }
 
-  /** The names of the files directly in `dir` ('' = the root folder). */
+  /**
+   * The names of the files directly in `dir` ('' = the root folder). The folder is made first, so
+   * "missing" never has to be told from a real failure: whatever the listing rejects with is one.
+   */
   list(dir: string): Promise<string[]> {
     const result = Promise.all([this.listing, ...this.tails.values()]).then(async () => {
-      try {
-        const { files } = await this.fs.readdir({ path: dir === '' ? this.root : this.full(dir), directory: this.directory })
-        const names = files.filter((f) => f.type === 'file' && !f.name.endsWith(TMP))
-          .map((f) => (f.name.endsWith(NEW) ? f.name.slice(0, -NEW.length) : f.name))
-        return [...new Set(names)]
-      } catch (e) {
-        if (isMissing(e)) return []
-        throw e
-      }
+      const path = dir === '' ? this.root : this.full(dir)
+      await this.makeDir(path)
+      const { files } = await this.fs.readdir({ path, directory: this.directory })
+      const names = files.filter((f) => f.type === 'file' && !f.name.endsWith(TMP))
+        .map((f) => (f.name.endsWith(NEW) ? f.name.slice(0, -NEW.length) : f.name))
+      return [...new Set(names)]
     })
     this.listing = result.catch(() => {})
     return result
@@ -127,8 +128,8 @@ export class NativeFiles {
 
   private async writeNow(path: string, data: string, encoding?: Encoding): Promise<void> {
     const full = this.full(path)
-    await this.makeDir(full.slice(0, full.lastIndexOf('/')))
-    await this.fs.writeFile({ path: full + TMP, data, directory: this.directory, encoding })
+    const noDir = await this.makeDir(full.slice(0, full.lastIndexOf('/')))
+    await this.fs.writeFile({ path: full + TMP, data, directory: this.directory, encoding }).catch((e) => { throw noDir ?? e })
     await this.rename(path + NEW, path).catch((e) => { if (!isMissing(e)) throw e })
     await this.rename(path + TMP, path + NEW)
     await this.rename(path + NEW, path)
@@ -138,14 +139,23 @@ export class NativeFiles {
     return this.fs.rename({ from: this.full(from), to: this.full(to), directory: this.directory, toDirectory: this.directory })
   }
 
-  /** One at a time: two overlapping calls for the same new folder make one of them fail on Android. */
-  private makeDir(path: string): Promise<void> {
+  /**
+   * One at a time: two overlapping calls for the same new folder make one of them fail on Android.
+   * Never rejects: resolves to the error of a folder that may not be there (what uses it next tells),
+   * and the next call tries again.
+   */
+  private makeDir(path: string): Promise<unknown> {
     const result = this.making.then(async () => {
-      if (this.made.has(path)) return
-      await this.fs.mkdir({ path, directory: this.directory, recursive: true }).catch((e) => { if (!isExisting(e)) throw e })
+      if (this.made.has(path)) return undefined
+      try {
+        await this.fs.mkdir({ path, directory: this.directory, recursive: true })
+      } catch (e) {
+        if (!isExisting(e)) return e
+      }
       this.made.add(path)
+      return undefined
     })
-    this.making = result.catch(() => {})
+    this.making = result
     return result
   }
 }
