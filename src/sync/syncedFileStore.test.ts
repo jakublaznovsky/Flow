@@ -161,6 +161,33 @@ describe('SyncedFileStore', () => {
     expect(a.space.text('notes.md')).toBe('Edited outside Flow meanwhile\n')
   })
 
+  it('a project deleted and created again under the same name holds only the new content, on both devices', async () => {
+    const a = await device({ [P]: PROJECT })
+    const b = await device()
+    const link = connect(a.space, b.space)
+    await settle()
+    expect(b.fs.files[P]).toBe(PROJECT)
+    const NEW = '---\ntitle: X\nstatus: active\ncreated: 2026-12-07\ntasks: []\n---\n'
+    await a.store.remove(P)
+    await a.store.write(P, NEW, '') // as `saveFlow` for a path its data does not have
+    await settle()
+    for (const d of [a, b]) {
+      expect(d.space.text(P)).toBe(NEW)
+      expect(d.fs.files[P]).toBe(NEW)
+    }
+    link.disconnect()
+  })
+
+  it('adopt: a project created while starting, under the name of one the space has removed, holds only the new content', async () => {
+    const a = await device({ [P]: PROJECT })
+    await a.store.remove(P)
+    const NEW = '---\ntitle: X\nstatus: active\ncreated: 2026-12-07\ntasks: []\n---\n'
+    a.fs.files[P] = NEW
+    await a.store.adopt(new Map([[P, '']]))
+    expect(a.space.text(P)).toBe(NEW)
+    expect(a.fs.files[P]).toBe(NEW)
+  })
+
   it('an external write that does not parse is logged once, not uploaded, and the file is left alone', async () => {
     const a = await device({ 'inbox.md': inbox(['i1', 'Old']) })
     const b = await device()

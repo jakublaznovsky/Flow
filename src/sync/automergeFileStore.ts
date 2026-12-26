@@ -101,10 +101,9 @@ export class AutomergeFileStore implements FileStore {
         if (base === undefined) return
         this.space.setText(path, base, text) // only the app's own changes: no §13.5 repair
       } else {
-        // Not live and not removed: the document may have arrived before its index entry, so the
-        // text is added to it ('') instead of replacing it (null).
-        const before = base ?? twin ?? (this.space.removedText(path) === null ? '' : null)
-        mergeLocal(this.space, path, before, text, this.today())
+        // '' also where nothing is live: the document may have arrived before its index entry, so the
+        // text is added to it. Over a removed one, `mergeLocal` starts from nothing.
+        mergeLocal(this.space, path, base ?? twin ?? '', text, this.today())
       }
       this.logged.delete(`${path}\0write`)
     } catch (e) {

@@ -274,6 +274,45 @@ describe('AutomergeFileStore', () => {
     link.disconnect()
   })
 
+  it('a project deleted and created again under the same name holds only the new content, on both devices', async () => {
+    const a = await phone()
+    const b = await phone()
+    connect(a.space, b.space)
+    const old = project('A', 'Old notes.\n').replace('tasks: []', 'tasks:\n  - id: t1\n    title: Old task\n    status: todo\n    created: 2026-12-07')
+    await a.store.write(P, old, '')
+    await settle(a, b)
+    expect(await b.store.read(P)).toBe(old)
+    await a.store.remove(P)
+    await a.store.write(P, project('A', 'New notes.\n'), '') // as `saveFlow` for a path its data does not have
+    await settle(a, b)
+    for (const p of [a, b]) expect(await p.store.read(P)).toBe(project('A', 'New notes.\n'))
+    // The delete arrives first, and the other device creates it.
+    await b.store.remove(P)
+    await settle(a, b)
+    expect(await a.store.read(P)).toBeNull()
+    await a.store.write(P, project('Again', ''), '')
+    await settle(a, b)
+    for (const p of [a, b]) expect(await p.store.read(P)).toBe(project('Again', ''))
+  })
+
+  it('an edit made before the deletion of another device was seen keeps the whole file', async () => {
+    const a = await phone()
+    const b = await phone()
+    const link = connect(a.space, b.space)
+    await a.store.write(P, project('A', 'One.\n'), '')
+    await settle(a, b)
+    link.disconnect()
+    await b.store.write(P, project('A', 'One.\nFrom b.\n'), project('A', 'One.\n'))
+    await settle(b)
+    await b.store.remove(P)
+    connect(a.space, b.space)
+    await settle(a, b)
+    // The data of `a` still holds the file as it was.
+    await a.store.write(P, project('Renamed', 'One.\n'), project('A', 'One.\n'))
+    await settle(a, b)
+    for (const p of [a, b]) expect(await p.store.read(P)).toBe(project('Renamed', 'One.\nFrom b.\n'))
+  })
+
   it('flow-issues.log and deleted/ never reach the space', async () => {
     const { store, space, local } = await phone()
     await store.append(LOG, 'line\n')
