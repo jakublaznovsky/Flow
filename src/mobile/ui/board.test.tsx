@@ -89,6 +89,16 @@ describe('board tab', () => {
     expect(segment('Today')).toBeChecked()
   })
 
+  it('a swipe works after ticking a step (a checkbox has focus)', async () => {
+    await openBoard()
+    await userEvent.click(segment('Today'))
+    const step = screen.getAllByRole('checkbox').find((c) => c.closest('.m-steps'))!
+    await userEvent.click(step)
+    expect(step).toHaveFocus()
+    swipe(-100, 0)
+    expect(segment('Tomorrow')).toBeChecked()
+  })
+
   it('a tap right after a swipe is not swallowed', async () => {
     await openBoard()
     swipe(-100, 0)
@@ -203,7 +213,7 @@ describe('board tab', () => {
     expect(segment('Tomorrow')).toBeChecked()
   })
 
-  it('omits hidden columns; with all hidden it shows all three', async () => {
+  it('omits a hidden column', async () => {
     await openBoard({ hiddenColumns: ['today'] })
     await waitFor(() => expect(screen.queryByRole('radio', { name: 'Today' })).toBeNull())
     expect(screen.getAllByRole('radio')).toHaveLength(2)

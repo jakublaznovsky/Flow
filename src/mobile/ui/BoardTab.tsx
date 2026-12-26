@@ -85,7 +85,7 @@ function Board({ shown }: { shown: typeof COLUMNS }) {
     start.current = null
     swiped.current = false
     const typing = document.activeElement
-    if ((typing instanceof HTMLInputElement || typing instanceof HTMLTextAreaElement) && typing.value !== '' && body.current?.contains(typing)) return
+    if (typing?.matches(OWN_GESTURE) && (typing as HTMLInputElement).value !== '' && body.current?.contains(typing)) return
     if (!e.isPrimary || (e.target as Element).closest(OWN_GESTURE)) return
     start.current = { id: e.pointerId, x: e.clientX, y: e.clientY, ex: e.clientX, ey: e.clientY }
   }
