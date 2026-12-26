@@ -199,6 +199,7 @@ async function phoneRun(browser, name, device, shots) {
   // --- "⋯" → Move to Tomorrow ---
   await page.getByRole('button', { name: 'More actions for Build the week view' }).tap()
   const menu = page.getByRole('dialog', { name: 'Build the week view' })
+  await menu.waitFor()
   await checkScreen(page, `${name}, card menu`)
   await menu.getByRole('button', { name: 'Move to Tomorrow' }).tap()
   await week.waitFor({ state: 'detached' })
@@ -228,6 +229,7 @@ async function phoneRun(browser, name, device, shots) {
   await goTab(page, 'Board')
   await card(page, task).waitFor()
   await page.getByRole('button', { name: `More actions for ${task}` }).tap()
+  await page.getByRole('dialog', { name: task }).waitFor()
   await checkScreen(page, `${name}, card menu with the long title`)
   await page.getByRole('dialog', { name: task }).getByRole('button', { name: 'Move to Today' }).tap()
   await goTab(page, 'Today')
