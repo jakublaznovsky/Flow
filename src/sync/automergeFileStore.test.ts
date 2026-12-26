@@ -116,6 +116,90 @@ describe('AutomergeFileStore', () => {
     expect(await p.store.read(P)).toBeNull()
   })
 
+  /** The cache as it is, but reading an entry fails. */
+  const unreadable = (cache: MemoryDocStorage) =>
+    Object.assign(Object.create(cache) as MemoryDocStorage, { load: async () => { throw new Error('busy') } })
+
+  it.each(['here', 'on another device'])('a path removed %s never comes back through a cached text that could not be read at the start', async (where) => {
+    let p = await phone()
+    await p.store.write(P, project('A'))
+    p.space.setText(P, project('A'), BROKEN)
+    p = await restart(p)
+    await p.store.close()
+    p = await phone(p.docs, unreadable(p.cache), p.local)
+    expect(await p.store.read(P)).toBeNull()
+    if (where === 'here') await p.store.remove(P)
+    else {
+      const b = await phone()
+      const link = connect(p.space, b.space)
+      await settle(p, b)
+      b.space.remove(P)
+      await settle(p, b)
+      link.disconnect()
+    }
+    expect(p.space.text(P)).toBeNull()
+    await p.store.flush()
+    await p.store.close()
+    p.space.setText(P, null, BROKEN)
+    await p.space.close()
+    p = await phone(p.docs, Object.getPrototypeOf(p.cache) as MemoryDocStorage, p.local)
+    expect(p.space.text(P)).toBe(BROKEN)
+    expect(await p.store.read(P)).toBeNull()
+  })
+
+  it('a cached text left behind by a removal (a crash before the cache was saved) is dropped by the next start', async () => {
+    let p = await phone()
+    await p.store.write(P, project('A'))
+    await p.store.flush()
+    await p.store.close()
+    p.space.remove(P)
+    p = await restart(p) // drops it
+    p = await restart(p)
+    p.space.setText(P, null, BROKEN)
+    p = await restart(p)
+    expect(p.space.text(P)).toBe(BROKEN)
+    expect(await p.store.read(P)).toBeNull()
+  })
+
+  it('a document that did not load is not a removal: its last good text stays', async () => {
+    let p = await phone()
+    await p.store.write(P, project('A'))
+    p.space.setText(P, project('A'), BROKEN)
+    await p.store.flush()
+    await p.store.close()
+    await p.space.close()
+    const bytes = p.docs.docs.get(`f:${P}`)!
+    p.docs.docs.set(`f:${P}`, new Uint8Array([1, 2, 3]))
+    p = await phone(p.docs, p.cache, p.local)
+    expect(p.space.text(P)).toBeNull()
+    await p.store.flush()
+    await p.store.close()
+    await p.space.close()
+    p.docs.docs.set(`f:${P}`, bytes) // it comes back (through sync)
+    p = await phone(p.docs, p.cache, p.local)
+    expect(await p.store.read(P)).toBe(project('A'))
+  })
+
+  it('once closed: saves and removals of synced files reject and change nothing, flush saves nothing, the issue log still works', async () => {
+    const { store, space, docs, cache, local } = await phone()
+    await store.write(P, project('A'))
+    await store.flush()
+    const closing = store.close()
+    await expect(store.write(P, project('Late'))).rejects.toThrow('the sync session was closed')
+    await expect(store.remove(P)).rejects.toThrow('the sync session was closed')
+    await closing
+    expect(space.text(P)).toBe(project('A'))
+
+    space.setText(P, project('A'), project('B'))
+    const before = [new Map(docs.docs), new Map(cache.docs)]
+    await store.read(P)
+    await store.flush()
+    expect([docs.docs, cache.docs]).toEqual(before)
+    await store.append(LOG, 'late line\n')
+    await store.write('deleted/a.md', 'x')
+    expect(local.files).toEqual({ [LOG]: 'late line\n', 'deleted/a.md': 'x' })
+  })
+
   it('a save over a merged twin that does not parse repairs it: saved frontmatter, merged body', async () => {
     const { store, space, seen } = await phone()
     await store.write(P, project('A'))

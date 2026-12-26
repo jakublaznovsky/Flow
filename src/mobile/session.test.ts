@@ -120,6 +120,41 @@ describe('joinMobile', () => {
     expect(s.status()).toBe('synced')
   })
 
+  describe('a document that never syncs', () => {
+    /** The computer has an inbox and notes; the server never sends the notes, so the status stays `syncing`. */
+    async function stuck() {
+      const p = phone()
+      const server = await p.serverFor(SPACE)
+      server.setText('inbox.md', null, inbox('Here'))
+      server.setText('notes.md', null, 'Too large\n')
+      await server.flush()
+      p.net.onFrame = (_, f) => !(f.t === 'sync' && f.doc === 'f:notes.md')
+      vi.useFakeTimers()
+      cleanup.push(async () => { vi.useRealTimers() })
+      const s = live(await joinMobile(codeOf(SPACE), p.settings, p.deps, today))
+      await vi.waitFor(async () => expect(await s.store.read('inbox.md')).toBe(inbox('Here')))
+      expect(s.status()).toBe('syncing')
+      return s
+    }
+
+    it('`ready` resolves 10 s after the first files arrived', async () => {
+      const s = await stuck()
+      await vi.advanceTimersByTimeAsync(9_500)
+      expect(await settled(s.ready)).toBe(false)
+      await vi.advanceTimersByTimeAsync(500)
+      expect(s.status()).toBe('syncing')
+      expect(await settled(s.ready)).toBe(true)
+    })
+
+    it('a stop ends the wait', async () => {
+      const s = await stuck()
+      await s.stop()
+      expect(vi.getTimerCount()).toBe(0)
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(await settled(s.ready)).toBe(false)
+    })
+  })
+
   it('a refused code is a status: the session opens, `ready` waits, one log line without the secret', async () => {
     const p = phone()
     await p.serverFor(SPACE)
@@ -129,6 +164,9 @@ describe('joinMobile', () => {
     }
     const s = live(await joinMobile(codeOf(SPACE), p.settings, p.deps, today))
     await vi.waitFor(() => expect(s.status()).toBe('denied'))
+    vi.useFakeTimers()
+    await vi.advanceTimersByTimeAsync(60_000)
+    vi.useRealTimers()
     expect(await settled(s.ready)).toBe(false)
     await vi.waitFor(() => expect(p.log()).toMatch(/ {2}sync {2}the server did not accept this device's code/))
     expect(p.log()).not.toContain(SECRET)
@@ -166,6 +204,21 @@ describe('joinMobile', () => {
     await stopMobile(first, p.settings)
     expect(await p.settings.get(SYNC_CODE)).toBe(next)
     expect(FakeSocket.all[1].closedWith).toBeNull()
+  })
+
+  it('a save or a removal through the replaced session rejects and never reaches the new one\'s documents', async () => {
+    const p = phone()
+    const a = live(await joinMobile(codeOf(SPACE), p.settings, p.deps, today))
+    await a.store.write('inbox.md', inbox('One'))
+    const b = live(await joinMobile(codeOf(SPACE), p.settings, p.deps, today))
+    await b.store.write('inbox.md', inbox('Two'))
+    await b.flush()
+    await expect(a.store.write('inbox.md', inbox('Late'))).rejects.toThrow('the sync session was closed')
+    await expect(a.store.remove('inbox.md')).rejects.toThrow('the sync session was closed')
+    await new Promise((r) => setTimeout(r, 1300)) // past the space's save timer
+    const stored = await Space.open(SPACE, p.docs.for(SPACE))
+    cleanup.push(() => stored.close())
+    expect(stored.text('inbox.md')).toBe(inbox('Two'))
   })
 
   it('another space: the first one\'s documents stay as they are', async () => {
@@ -250,6 +303,22 @@ describe('startNewMobile', () => {
     expect(await p.settings.get(SYNC_CODE)).toBe(codeOf(SPACE))
     expect(FakeSocket.all[0].closedWith).toBeNull()
     expect(p.log()).toContain('fetch failed')
+  })
+})
+
+describe('startNewMobile while the server has not answered', () => {
+  it('holds nothing up; an answer that comes after another session was opened does not replace it', async () => {
+    const p = phone()
+    await p.settings.set(SYNC_CODE, codeOf(SPACE))
+    let answer = (_: { spaceId: string; secret: string }) => {}
+    const late = startNewMobile(p.settings, { ...p.deps, createSpace: () => new Promise((r) => { answer = r }) }, today)
+    const s = live(await openMobile(p.settings, p.deps, today))
+    expect(s.code).toBe(codeOf(SPACE))
+    answer({ spaceId: OTHER, secret: SECRET })
+    await expect(late).rejects.toThrow('another session was opened')
+    expect(await p.settings.get(SYNC_CODE)).toBe(codeOf(SPACE))
+    expect(FakeSocket.all.map((f) => f.closedWith)).toEqual([null])
+    expect(p.log()).toContain('another session was opened')
   })
 })
 

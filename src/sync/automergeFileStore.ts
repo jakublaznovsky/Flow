@@ -40,6 +40,8 @@ type Kind = 'write' | 'remote' | 'schema' | 'cache'
  * - Text that fails Flow's strict parser never enters the space, and nothing does while the space
  *   has a schema newer than this Flow knows. Problems go to the issue log, once per path and kind
  *   until that path succeeds again.
+ * - Once closed, saves and removals of synced paths reject: another store may own the documents by
+ *   then, and this space would save its older ones over them. Local paths keep working.
  */
 export class AutomergeFileStore implements FileStore {
   /** The last text of each live path that parsed. */
@@ -52,6 +54,7 @@ export class AutomergeFileStore implements FileStore {
   /** `path\0kind` already logged. */
   private readonly logged = new Set<string>()
   private unsubscribe: () => void = () => {}
+  private closed = false
   private readonly space: Space
   private readonly local: FileStore
   private readonly cache: DocStorage
@@ -89,6 +92,7 @@ export class AutomergeFileStore implements FileStore {
    */
   async write(path: string, text: string, base?: string): Promise<void> {
     if (!isSyncedPath(path)) return this.local.write(path, text)
+    this.assertOpen()
     if (this.frozen()) return this.logFrozen()
     try {
       parseForPath(path, text, this.today())
@@ -121,9 +125,11 @@ export class AutomergeFileStore implements FileStore {
 
   async remove(path: string): Promise<void> {
     if (!isSyncedPath(path)) return this.local.remove(path)
+    this.assertOpen()
     if (this.frozen()) return this.logFrozen()
     this.space.remove(path)
     this.current(path)
+    this.dropIfGone(path)
   }
 
   async watch(onChange: (paths: string[]) => void): Promise<() => void> {
@@ -131,14 +137,16 @@ export class AutomergeFileStore implements FileStore {
     return () => { this.watchers.delete(onChange) }
   }
 
-  /** Save the space's documents and the cached texts now; rejects, after both, when a document could not be saved. */
+  /** Save the space's documents and the cached texts now; rejects, after both, when a document could not be saved. Does nothing once closed. */
   async flush(): Promise<void> {
+    if (this.closed) return
     const [docs] = await Promise.allSettled([this.space.flush(), this.persist()]) // `persist` never rejects
     if (docs.status === 'rejected') throw docs.reason
   }
 
-  /** Stop listening and save the cached texts. The space stays open (its owner closes it). */
+  /** Stop listening, refuse later saves (at once) and save the cached texts. The space stays open (its owner closes it). */
   async close(): Promise<void> {
+    this.closed = true
     this.unsubscribe()
     this.watchers.clear()
     await this.persist()
@@ -150,7 +158,8 @@ export class AutomergeFileStore implements FileStore {
    * What each live path shows now. A twin that parses is its own last good text (a cached one can
    * only be older) and is only saved if the cache has no entry at all; the cache is read only for
    * the twins that do not parse. An entry left behind by a crash is brought up to date when the
-   * twin stops parsing (see `current`).
+   * twin stops parsing (see `current`). One of a path the index records as removed is dropped; a
+   * path missing for another reason (its document did not load) keeps it, as it comes back by sync.
    */
   private async seed(): Promise<void> {
     let keys = new Set<string>()
@@ -158,6 +167,10 @@ export class AutomergeFileStore implements FileStore {
       keys = new Set(await this.cache.keys())
     } catch (e) {
       await this.logCache(e)
+    }
+    for (const key of keys) {
+      const path = key.slice(GOOD.length)
+      if (key.startsWith(GOOD) && this.space.removedText(path) !== null) this.touch(path, null, false)
     }
     for (const path of this.space.paths()) {
       if (this.current(path) !== null) {
@@ -203,7 +216,17 @@ export class AutomergeFileStore implements FileStore {
   /** Reports the paths whose shown text changed: a twin that no longer parses still shows the last good one. */
   private remoteChanged(paths: string[]): void {
     const shown = paths.filter((path) => this.current(path) === this.space.text(path))
+    for (const path of paths) this.dropIfGone(path)
     if (shown.length > 0) this.report(shown)
+  }
+
+  /** After a removal: also drops a cached text this store does not know of (reading it failed). */
+  private dropIfGone(path: string): void {
+    if (this.space.text(path) === null) this.touch(path, null, true)
+  }
+
+  private assertOpen(): void {
+    if (this.closed) throw new Error('not saved: the sync session was closed')
   }
 
   private report(paths: string[]): void {
@@ -211,6 +234,7 @@ export class AutomergeFileStore implements FileStore {
   }
 
   private touch(path: string, text: string | null, now: boolean): void {
+    if (this.closed) return
     this.unsaved.set(path, text)
     if (now) void this.persist()
     else if (!this.timer) this.timer = setTimeout(() => { void this.persist() }, PERSIST_MS)
